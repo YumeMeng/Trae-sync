@@ -162,6 +162,10 @@ describe("总览页 WorkBuddy 数据面（P4a 合并页）", () => {
     await screen.findByTestId("wb-overview-checkin");
     // 余额全 null（error 仍空）→ 余额行占位化（合计无从谈起），不显示 0。
     expect(screen.getByTestId("wb-overview-credits-unknown")).toBeInTheDocument();
+    // FIX-4：builder 给的 tone="warn" 必须透传到 Stat 根节点（否则异常指标退化为中性）。
+    expect(screen.getByTestId("wb-overview-credits-unknown")).toHaveClass("overview-stat--warn");
+    // 对照：正常余额卡不带 warn 类。
+    expect(screen.getByTestId("wb-overview-checkin").querySelectorAll(".overview-stat--warn")).toHaveLength(1);
     // 本期签到累计照常展示（total_credits 不受余额查询失败影响）。
     expect(screen.getByTestId("wb-overview-checkin").textContent).toContain("1200");
     expect(screen.queryByTestId("wb-overview-accum-unknown")).not.toBeInTheDocument();

@@ -108,6 +108,8 @@ export function OverviewPage({ state, active, productId, onNavigate }: OverviewP
                 label={stat.label}
                 note={stat.note}
                 hint={stat.hint}
+                // FIX-4：builder 的 tone 必须透传，否则「余额查询失败」等异常指标退化为中性。
+                tone={stat.tone}
                 testId={stat.testId}
                 classes={STAT_CLASSES}
               />

@@ -38,11 +38,10 @@
   padding: 24px;
 }
 
+/* 页面标题：SectionHeader 把 className 落在 h1 本身（FIX-4 去掉包裹层），
+   故这里不再写后代层级；字号与换行规则合并到同一元素。 */
 .overview-page__hero {
   min-width: 0;
-}
-
-.overview-page__hero h1 {
   margin: 0;
   font-size: 22px;
   line-height: 1.35;
@@ -113,6 +112,17 @@
 .overview-stat__label {
   color: var(--text-2);
   font-size: 13px;
+}
+
+/* 异常态（FIX-4）：该指标当前读不到（如「余额查询失败」），琥珀 = 需要用户动手。
+   与 Stat 的 tone="warn" 对齐（类名 = 根类 + --warn），色值一律走既有 warn token。 */
+.overview-stat--warn {
+  border-color: var(--warn-line);
+  background: var(--warn-soft-bg);
+}
+
+.overview-stat--warn .overview-stat__value {
+  color: var(--warn);
 }
 
 /* 每屏一个主操作：主按钮独占视觉焦点，次级入口保持常规按钮。 */

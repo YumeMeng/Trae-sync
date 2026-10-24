@@ -197,7 +197,8 @@ function SectionBlock({ section, busy, onAction, onFieldSave, onFieldToggle, ove
   if (section.id === "danger") {
     return (
       <section className="account-detail__section account-detail__section--danger">
-        <SectionHeader title={section.title} className="account-detail__section-heading" />
+        {/* FIX-4：标题的 danger 语义用显式类钩子（className 落在 h2 本身），不依赖包裹层。 */}
+        <SectionHeader title={section.title} className="account-detail__section-heading--danger" />
         <div className="account-detail__danger-row">
           {section.hint !== null && <p className="account-detail__danger-hint">{section.hint}</p>}
           <div className="account-detail__actions">
@@ -221,7 +222,8 @@ function SectionBlock({ section, busy, onAction, onFieldSave, onFieldToggle, ove
   // 行内编辑字段的保存按钮由 DetailEditableField 自持（编辑态才出现），故此处动作组只渲染其余动作。
   return (
     <section className="account-detail__section">
-      <SectionHeader title={section.title} className="account-detail__section-heading" />
+      {/* FIX-4：不传 className —— h2 是 section 的直接子级，旧 .account-detail__section > h2 规则照常命中。 */}
+      <SectionHeader title={section.title} />
       {facts}
       {actions.length > 0 && (
         <div className="account-detail__actions">

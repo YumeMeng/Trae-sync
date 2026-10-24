@@ -648,7 +648,9 @@
   border-color: var(--danger-line);
 }
 
-.account-detail__section--danger > h2 {
+/* FIX-4：危险标题色改由标题元素上的显式类承担（SectionHeader 把 className 落在 h2），
+   不再依赖「危险区 > h2」层级——层级在包装层出现时会静默失效。 */
+.account-detail__section-heading--danger {
   color: var(--danger);
 }
 

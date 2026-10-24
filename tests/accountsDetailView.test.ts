@@ -3,6 +3,7 @@
 import { createElement } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { AccountDetailPage } from "../src/features/accounts/components/AccountDetailPage";
 import { DetailDangerAction } from "../src/features/accounts/components/DetailDangerAction";
 import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountRowView, type DetailSectionView } from "../src/features/accounts/config";
 import { buildDetailView, type DetailSnapshot } from "../src/features/accounts/detailView";
@@ -166,5 +167,30 @@ describe("危险动作与确认弹层 testid 契约", () => {
     expect(screen.getByTestId("account-detail-remove-cancel")).toBeInTheDocument();
     expect(screen.getByTestId("account-detail-remove-confirm").tagName).toBe("BUTTON");
     expect(actionIds(pick(buildDetailView({ productId: "workbuddy", row: ROW, snapshot: wbSnapshot() }).sections, "danger"))).toEqual(["workbuddy-detail-purge"]);
+  });
+});
+describe("详情页标题渲染（FIX-4）", () => {
+  // 契约：SectionHeader 的 className 落在 h2 本身且不额外包 div —— 标题必须是
+  // section 的直接子级，旧 .account-detail__section > h2 与危险区红色语义才不失效。
+  it("六区标题全部渲染且为 section 直系 h2，危险区标题带 danger 类", () => {
+    const view = buildDetailView({ productId: "trae_cn", row: ROW, snapshot: traeReal() });
+    const { container } = render(
+      createElement(AccountDetailPage, { view, onBack: () => undefined, onAction: () => undefined }),
+    );
+    // 六区标题存在（tech 区标题在 summary 里，故只断言其余五区的 h2 文案）。
+    const headings = Array.from(container.querySelectorAll(".account-detail__section > h2"));
+    expect(headings.map((h) => h.textContent)).toEqual([
+      "基础信息", "登录健康度", "自动签到", "操作", ACCOUNT_TEXTS.dangerHeading,
+    ]);
+    // 直系：每个 h2 的父节点就是 section（中间没有包装 div）。
+    for (const heading of headings) {
+      expect(heading.parentElement?.className).toContain("account-detail__section");
+    }
+    // 第六区（技术细节）标题在折叠摘要里，同样在册。
+    expect(container.querySelector(".account-detail__tech > summary")?.textContent).toBe("技术细节");
+    // 危险区：h2 带显式 danger 类（红色语义由该类承担，不再依赖层级选择器）。
+    const dangerHeading = container.querySelector(".account-detail__section--danger > h2");
+    expect(dangerHeading).not.toBeNull();
+    expect(dangerHeading?.className).toBe("account-detail__section-heading--danger");
   });
 });
