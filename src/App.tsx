@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { WorkspaceStateDto } from "./types/workspace";
 import { TitleBar } from "./components/TitleBar";
@@ -20,6 +19,7 @@ import {
   setCurrentProduct,
 } from "./platform/productRegistry";
 import { listEnvironments } from "./platform/environment";
+import { readWorkspaceState } from "./platform/workspace";
 import { CURRENT_PRODUCT_ID } from "./types/product";
 import type { CurrentProductDto, ProductEntryDto } from "./types/product";
 import { notify, Toaster } from "./platform/notify";
@@ -131,7 +131,8 @@ export default function App() {
     const generation = (workspaceRefreshGenerationRef.current += 1);
     setWorkspaceRefreshPending(true);
     try {
-      const nextState = await invoke<WorkspaceStateDto>("get_workspace_state");
+      // FIX-9：工作台状态读取经 platform/workspace 封装（壳层零 invoke）。
+      const nextState = await readWorkspaceState();
       if (!mountedRef.current || generation !== workspaceRefreshGenerationRef.current) return;
       setState(nextState);
       setError(null);

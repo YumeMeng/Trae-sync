@@ -11,8 +11,9 @@
 //      capabilities / sectionStates）。
 //   3. 字面色值：src/styles 下除 tokens.css 外出现 #hex / rgb( / hsl(。
 //   4. 跨 feature 深路径 import：features/<name>/<非 public> 的 from 导入。
-//   5. 组件内 invoke(：src/app、src/features 内直接调用 Tauri 命令（必须经
-//      platform/ 适配层）。
+//   5. 组件内 invoke(：src/app、src/features、src/components 与根 src/App.tsx
+//      内直接调用 Tauri 命令（必须经 platform/ 适配层）。platform/ 是唯一
+//      允许出现 invoke( 的层；src/types 为纯类型层，同样豁免（FIX-9）。
 //   6. min-height 视口真源：`calc(100vh - …)` 形式的 min-height 全仓只允许
 //      出现一处，且必须在 L3 共享控件层 src/styles/components.css（P5-3b）。
 //      理由：该值决定两个主面板的高度口径，一旦被页面层再写一份，最终取值
@@ -39,8 +40,19 @@ const LINE_BUDGET = 300;
 
 // 行数预算扫描范围（features / ui 暂不存在时跳过）。
 const SOURCE_DIRS = ["src/app", "src/features", "src/ui"];
-// 禁止模式（产品分支 / invoke / 跨 feature 深路径）扫描范围。
+// 禁止模式（产品分支 / 跨 feature 深路径）扫描范围：宪章 §4.1/§4.3 只约束
+// app/ 与 features/，components 与根 App.tsx 不在此列（见 INVOKE_DIRS）。
 const PATTERN_DIRS = ["src/app", "src/features"];
+// invoke 规则扫描范围（FIX-9 / Standards M-13）：组件与壳层同样不得直接 invoke。
+// 旧扫描域只有 app/ + features/，src/components 与根 src/App.tsx 是盲区——
+// 散落的直接调用因此长期逃过检查（App.tsx 读工作台状态、切号弹层强制重置、
+// 设备面板列表/退出/官方文档入口）。
+const INVOKE_DIRS = ["src/app", "src/features", "src/components"];
+// 目录之外的单文件入口（根 App.tsx）单独计入扫描域。
+const INVOKE_ENTRY_FILES = ["src/App.tsx"];
+// invoke 白名单：platform/ 是唯一允许 invoke 的层（宪章 §4.4），src/types 是
+// 纯类型层（DTO / 命令名联合类型，不含运行时调用）。二者按路径前缀豁免。
+const INVOKE_ALLOWED_PREFIXES = ["src/platform/", "src/types/"];
 // 字面色值扫描范围（tokens.css 例外）。styles/ 之外的聚合入口
 // src/styles.css 是历史盲区（P5-1b 补入）：它承载 .product-badge 家族，
 // 只扫目录会让「根目录入口」的色值逃过检查。
@@ -250,29 +262,70 @@ function runLineBudget(scanned) {
   }
 }
 
+/** 读源码并产出两套掩码行（注释掩码 / 注释 + 字符串内容双掩码），供各规则共用。 */
+function readMasked(abs) {
+  const masked = maskComments(readFileSync(abs, "utf8"), true);
+  return {
+    lines: masked.split(/\r?\n/),
+    // invoke 判定用「注释 + 字符串内容」双掩码：字符串里的 "invoke(" 不算调用。
+    invokeLines: maskStringBodies(masked).split(/\r?\n/),
+  };
+}
+
 function runPatternRules(scanned) {
   for (const dirRel of PATTERN_DIRS) {
     const { files, missing } = listFiles(dirRel, CODE_EXTENSIONS);
     scanned.push({ dir: dirRel, count: files.length, missing, patterns: true });
     for (const abs of files) {
       const file = toRel(abs);
-      const source = readFileSync(abs, "utf8");
-      const masked = maskComments(source, true);
-      const lines = masked.split(/\r?\n/);
-      // invoke 判定用「注释 + 字符串内容」双掩码：字符串里的 "invoke(" 不算调用。
-      const invokeLines = maskStringBodies(masked).split(/\r?\n/);
+      const { lines } = readMasked(abs);
       for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index];
         for (const pattern of PRODUCT_PATTERNS) {
           if (pattern.re.test(line)) record(file, index + 1, "forbidden-product-branch", pattern.label);
         }
-        if (INVOKE_RE.test(invokeLines[index] || "")) record(file, index + 1, "component-invoke", line.trim());
         CROSS_FEATURE_RE.lastIndex = 0;
         let match = CROSS_FEATURE_RE.exec(line);
         while (match !== null) {
           record(file, index + 1, "cross-feature-import", match[1]);
           match = CROSS_FEATURE_RE.exec(line);
         }
+      }
+    }
+  }
+}
+
+/**
+ * invoke 规则（宪章 §4.4 / Standards M-13）：app/、features/、components/ 与
+ * 根 App.tsx 都不得直接 invoke——必须经 platform/ 适配层。
+ *
+ * 为什么单独一条扫描域：产品分支与跨 feature 深路径规则的约束面只到 app/、
+ * features/，而 invoke 的归属约束是全前端（组件与壳层同样不许）。旧实现把三条
+ * 规则挤在同一份 PATTERN_DIRS 里，于是「补 components」会连带把 ProductBadge
+ * 这类合法的产品展示判断也判违规；拆开后扫描域各自独立、互不牵连。
+ */
+function runInvokeRule(scanned) {
+  const targets = [];
+  for (const dirRel of INVOKE_DIRS) {
+    const { files, missing } = listFiles(dirRel, CODE_EXTENSIONS);
+    scanned.push({ dir: dirRel, count: files.length, missing, invoke: true });
+    targets.push(...files);
+  }
+  // 目录之外的单文件入口（根 App.tsx）单独计入扫描域，缺失时同样跳过。
+  for (const entryRel of INVOKE_ENTRY_FILES) {
+    const absEntry = join(ROOT, entryRel);
+    const present = existsSync(absEntry);
+    scanned.push({ dir: entryRel, count: present ? 1 : 0, missing: !present, invoke: true });
+    if (present) targets.push(absEntry);
+  }
+  for (const abs of targets) {
+    const file = toRel(abs);
+    // platform/ 是唯一允许 invoke 的层；src/types 为纯类型层。
+    if (INVOKE_ALLOWED_PREFIXES.some((prefix) => file.startsWith(prefix))) continue;
+    const { lines, invokeLines } = readMasked(abs);
+    for (let index = 0; index < lines.length; index += 1) {
+      if (INVOKE_RE.test(invokeLines[index] || "")) {
+        record(file, index + 1, "component-invoke", lines[index].trim());
       }
     }
   }
@@ -414,6 +467,7 @@ function main() {
   const scanned = [];
   runLineBudget(scanned);
   runPatternRules(scanned);
+  runInvokeRule(scanned);
   runLiteralColors(scanned);
   runViewportMinHeight(scanned);
 

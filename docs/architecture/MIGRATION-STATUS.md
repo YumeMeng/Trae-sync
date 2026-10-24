@@ -28,7 +28,7 @@
 | 主库 | `src/features/library/`（36 文件 / 4,563 行） | 5 文件 4,183 行 | P4e-9c | K-10 G1/G2/G5 |
 | 设置 | `src/features/settings/`（14 文件 / 1,624 行） | 5 文件 1,103 行 | P4f-7 | K-11（有意变更） |
 
-产品差异的落点统一为「声明式登记表 + 产品 builder」：页面不得判断 productId，`src/platform/` 是唯一允许出现 `invoke(` 的层（宪章 §4.4，由 `scripts/ui-guard.mjs` 规则 4/5 静态拦截）。
+产品差异的落点统一为「声明式登记表 + 产品 builder」：页面不得判断 productId。**`src/platform/` 是前端唯一允许出现 `invoke(` 的层**——组件与壳层（`src/app`、`src/features`、`src/components`、根 `src/App.tsx`）一律经 platform 的封装函数调用，命令名不出现在这些文件里；白名单例外只有 `src/platform/`（唯一调用层）与纯类型层 `src/types/`（DTO 与命令名联合类型，无运行时调用）。该边界由 `scripts/ui-guard.mjs` 的 `component-invoke` 规则静态拦截，扫描域为上述四处（FIX-9 补齐 `src/components` 与根 `src/App.tsx` 两个盲区）。
 
 ### P5 收敛（CSS 与接缝）
 

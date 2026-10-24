@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 import type {
@@ -13,6 +12,11 @@ import type {
   PluginCloudSyncDto,
 } from "../types/account_switch";
 import { safeUiErrorMessage } from "../utils/safeUiError";
+import {
+  forceResetMasterCurrentAccount,
+  previewMasterSwitchPlugins,
+  switchMasterAccount,
+} from "../platform/accounts";
 
 /** P7-3 交接进度 → 细目文案（label 为项目名/数据类别，技术 ID 不进主视野）。 */
 function handoverProgressText(progress: MasterSwitchHandoverProgress): string {
@@ -140,7 +144,7 @@ export function MasterSwitchDialog({ target, onFinished, onClose }: MasterSwitch
     rolledBackRef.current = false;
     setHandoverProgress(null);
     try {
-      const receipt = await invoke<MasterAccountSwitchDto>("switch_master_account", {
+      const receipt = await switchMasterAccount({
         profileId: next.profile_id,
         force,
       });
@@ -171,7 +175,7 @@ export function MasterSwitchDialog({ target, onFinished, onClose }: MasterSwitch
   const runPreview = useCallback(async (next: MasterSwitchTarget) => {
     setPhase({ kind: "previewing" });
     try {
-      const preview = await invoke<MasterSwitchPluginPreviewDto>("preview_master_switch_plugins", {
+      const preview = await previewMasterSwitchPlugins({
         profileId: next.profile_id,
       });
       if (!preview.aborted && preview.remove_names.length > 0) {
@@ -261,7 +265,7 @@ export function MasterSwitchDialog({ target, onFinished, onClose }: MasterSwitch
 
   const handleForceReset = async () => {
     try {
-      await invoke("force_reset_master_current_account", { profileId: target.profile_id });
+      await forceResetMasterCurrentAccount({ profileId: target.profile_id });
       onClose();
     } catch (reason: unknown) {
       setForceResetConfirm(false);

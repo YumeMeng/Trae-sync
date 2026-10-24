@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, LogOut, MonitorSmartphone, RefreshCw } from "lucide-react";
 import { ConfirmDialog } from "./shared/ConfirmDialog";
 import { EmptyState } from "./shared/EmptyState";
 import { notify } from "../platform/notify";
+import {
+  clearRemoteDevice,
+  listRemoteDevices,
+  openDeviceManagementDocs,
+} from "../platform/remoteDevices";
 import { safeUiErrorMessage } from "../utils/safeUiError";
 import type { RemoteDeviceEntry, RemoteDeviceSnapshot } from "../types/product";
 
@@ -22,7 +26,7 @@ interface RemoteDevicesPanelProps {
   accountLabel: string;
   /**
    * 退出设备动作（破坏性，调用前必须已完成单次确认）。
-   * 缺省实现调用 clear_remote_device 命令（P10-5 切片 3 接入后端）；
+   * 缺省实现经 platform/remoteDevices 的 clearRemoteDevice 封装（P10-5 切片 3 接入后端）；
    * 测试注入 fake 验证确认流程。
    */
   onSignOut?: (deviceId: string) => Promise<void>;
@@ -174,10 +178,7 @@ export function RemoteDevicesPanel({
     setLoading(true);
     setError(null);
     try {
-      const result = await invoke<RemoteDeviceSnapshot>("list_remote_devices", {
-        productId,
-        profileId,
-      });
+      const result = await listRemoteDevices({ productId, profileId });
       // 请求飞行中账号已切换：丢弃过期结果，不写入任何状态。
       if (generation !== accountGenerationRef.current) return;
       setSnapshot(result);
@@ -207,7 +208,7 @@ export function RemoteDevicesPanel({
       const action =
         onSignOut ??
         (async (deviceId: string) => {
-          await invoke("clear_remote_device", { productId, profileId, deviceId });
+          await clearRemoteDevice({ productId, profileId, deviceId });
         });
       await action(signOutTarget.device_id);
       setSignOutTarget(null);
@@ -356,7 +357,7 @@ export function RemoteDevicesPanel({
                 className="btn"
                 type="button"
                 title="可在官方客户端或网页登录页管理设备"
-                onClick={() => void invoke("open_device_management_docs").catch(() => undefined)}
+                onClick={() => void openDeviceManagementDocs().catch(() => undefined)}
                 data-testid="remote-devices-official-docs"
               >
                 打开官方设备管理页
