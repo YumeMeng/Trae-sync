@@ -186,8 +186,11 @@ export const PAGE_ADAPTERS: Record<string, PageAdapter> = {
     },
     // 详情页登录设备：旧 AccountDetail L489-497 的 productId/productName 逐字沿用。
     devices: { productId: "work_cn", productName: "TRAE" },
-    // 添加账号 / 登录（P4c-6b-2c）：命令即 platform/accounts 的 begin/complete/cancel，
+    // 添加账号 / 登录（P4c-6b-2c；FIX-1 校准）：命令即 platform/accounts 的 begin/complete/cancel，
     // 页头动作 id 与等待文案逐字沿用旧 AccountCenterTrae L1109 / L1122-1125。
+    // 文案里的「完成授权后此处会自动继续」在 FIX-1 后重新成立：useAccountLoginFlow 的
+    // openBrowser 直接跑 startLogin（begin → 立即 await complete），授权完成即自动入池，
+    // 不需要用户再点任何按钮（旧 L444-499 同一条阻塞链）。改回两步交互时**必须**同步改这两句。
     login: {
       actionId: "account-add-primary",
       commands: {

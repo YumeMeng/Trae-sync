@@ -7,9 +7,14 @@ import { useAccountLogin, type AccountLoginCommands, type AccountLoginReceipt } 
 import type { DuplicateMobileConfirm } from "./useMobileDuplicateConfirm";
 
 /**
- * 登录流程的页面侧接线（P4c-6b-2c）：把 useAccountLogin 的分步接口（begin / complete /
- * cancel）收成一个弹层门面——打开意图、浏览器模式、成功后重读本机缓存都在这里，
- * AccountsPage 只查接缝表（PageLogin）并渲染 dialog。
+ * 登录流程的页面侧接线（P4c-6b-2c；FIX-1 恢复自动收尾）：把 useAccountLogin 的单步接口
+ * （start = begin→complete、cancel）收成一个弹层门面——打开意图、浏览器模式、成功后重读本机
+ * 缓存都在这里，AccountsPage 只查接缝表（PageLogin）并渲染 dialog。
+ *
+ * FIX-1（Spec B-1）：旧 AccountCenterTrae L444-499 是 begin 后立即 await complete 的一条阻塞链，
+ * 授权完成即自动入池。本文件此前把它拆成两步、多出「我已完成登录」按钮，用户不点就不入池，
+ * 与接缝表文案（「完成授权后此处会自动继续」）矛盾。现恢复旧语义：openBrowser 直接跑
+ * startLogin，收尾（成功/取消/失败）后自动关层并重读缓存。
  *
  * 未登记登录接缝的产品（wiring=null）一律 fail-closed：handle 恒返回 false，
  * 弹层永不出现，页头「添加账号」动作原样透出给调用方（旧页面自持入口）。
@@ -65,10 +70,10 @@ export interface AccountLoginFlowInput {
 
 export function useAccountLoginFlow(input: AccountLoginFlowInput): AccountLoginFlow {
   const { wiring, onSettled } = input;
-  // 入参经 ref 取最新值：complete/cancel 保持稳定身份，补录判定在渲染期读最新数据面。
+  // 入参经 ref 取最新值：startLogin/cancel 保持稳定身份，补录判定在渲染期读最新数据面。
   const inputRef = useRef(input);
   inputRef.current = input;
-  const { beginLogin, completeLogin, cancelLogin, attempt, phase, loginUrl } = useAccountLogin(
+  const { startLogin, cancelLogin, attempt, phase, loginUrl } = useAccountLogin(
     wiring?.commands ?? UNAVAILABLE_LOGIN_COMMANDS,
   );
   // openIntent = 用户打开意图；仍在进行中的 attempt 也保持挂载（取消太晚进入收尾时弹层不消失）。
@@ -89,20 +94,17 @@ export function useAccountLoginFlow(input: AccountLoginFlowInput): AccountLoginF
     return true;
   }, [wiring]);
 
-  // 「打开浏览器」= 发起登录（后端 begin 即拉起所选浏览器）；失败由 hook 通知，弹层留在原地可重试。
-  const openBrowser = useCallback(() => { void beginLogin(systemBrowser); }, [beginLogin, systemBrowser]);
-
   // 手机号补录弹层（G11）：目标账号 + 展示名 + 脱敏号；null = 不挂载。
   const [prompt, setPrompt] = useState<{ readonly profileId: string; readonly name: string; readonly masked: string } | null>(null);
   const [promptBusy, setPromptBusy] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
 
-  // 「我已完成登录」：等回调 → 成功即重读本机缓存（旧 L468 refreshOverview 同法）→ 缺号引导补录。
-  // 失败/取消的提示语义全在 hook 内，此处只负责收尾关层（取消太晚时 attempt 仍在，
-  // 弹层按 attempt 继续挂载并展示 settling，不会因为关层而丢掉真实结果）。
-  const complete = useCallback(() => {
+  // 「打开浏览器」= 发起登录并立即等回调（旧 L444-499 同一条阻塞链）：后端 begin 即拉起所选
+  // 浏览器，授权完成后自动收尾入池——不需要用户再点任何按钮（FIX-1 恢复旧语义）。
+  const openBrowser = useCallback(() => {
     void (async () => {
-      const receipt: AccountLoginReceipt | null = await completeLogin();
+      const receipt: AccountLoginReceipt | null = await startLogin(systemBrowser);
+      // 收尾（成功 / 取消 / 失败）即关层：旧实现 loginBusy 归零后等待区消失，同口径。
       setOpen(false);
       if (receipt === null) return;
       await onSettled();
@@ -115,7 +117,7 @@ export function useAccountLoginFlow(input: AccountLoginFlowInput): AccountLoginF
       setPromptError(null);
       setPrompt({ profileId: receipt.profile_id, name: target.name, masked: target.masked });
     })();
-  }, [completeLogin, onSettled]);
+  }, [startLogin, systemBrowser, onSettled]);
 
   // 补录保存（旧 L553-574）：成功后关层；失败保留弹层与输入，映射后文案就地展示。
   // G11 第三层查重（旧 L505-521 + L528-550）：命中即弹确认层，确认后同一命令强行写入；
@@ -174,7 +176,6 @@ export function useAccountLoginFlow(input: AccountLoginFlowInput): AccountLoginF
     waitingHint: wiring.waitingHint(systemBrowser),
     onBrowserModeChange: setSystemBrowser,
     onOpenBrowser: openBrowser,
-    onComplete: complete,
     onCancel: cancel,
   };
 

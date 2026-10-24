@@ -3,16 +3,17 @@ import { notify } from "../../../platform/notify";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
 
 /**
- * 账号 OAuth 登录 hook（P4c-5b / P4c-6b-2c 补分步接口）：单槽 attempt、浏览器模式透传、
+ * 账号 OAuth 登录 hook（P4c-5b；FIX-1 恢复单步阻塞语义）：单槽 attempt、浏览器模式透传、
  * 三类收尾语义。命令由调用方注入（不 import platform/accounts 或 workbuddyAdapter）。收尾文案
  * 逐字沿用旧 AccountCenterTrae：login_cancelled 中性 L490-491、login_cancel_too_late 进入收尾
  * L586-587、login_already_finished / login_not_started 已结束或收尾中 L588-593；acceptance=failed
  * 只警告不重试 L455-462。
  *
- * P4c-6b-2c：登录弹层需要「打开浏览器」与「我已完成登录」两个动作分开（旧实现是一条阻塞链
- * begin→complete），故把原 startLogin 拆成 beginLogin（只发起、拿单槽 attempt + login_url）与
- * completeLogin（等回调、按旧语义收尾）；startLogin 仍保留为两者的组合，命令语义与单槽纪律
- * 一行未改（不并行两个 attempt、acceptance=failed 只警告、取消三类收尾原样）。
+ * FIX-1（Spec B-1）：P4c-6b-2c 曾把 startLogin 拆成 beginLogin / completeLogin 两步，弹层因此
+ * 多出「我已完成登录」按钮——旧实现没有该按钮，用户不点就永不收尾（授权完成后停在等待态）。
+ * 此处恢复旧 AccountCenterTrae L444-499 的单步阻塞链：startLogin = begin → 立即 await complete
+ * （最长约 5 分钟由后端超时约束）；对外只暴露 startLogin，命令语义与单槽纪律一行未改
+ * （不并行两个 attempt、acceptance=failed 只警告、取消三类收尾原样）。
  */
 export interface AccountLoginReceipt {
   readonly profile_id: string;
@@ -40,12 +41,8 @@ export interface AccountLoginResult {
   readonly loginUrl: string | null;
   readonly phase: AccountLoginPhase;
   readonly error: string | null; // 失败人话；取消/收尾语义走中性提示（旧 L488-494）
-  /** 发起 + 等待的旧单步契约（缺省参数沿用 setBrowserMode 选定的模式）。 */
+  /** 发起 + 等待的旧单步契约（缺省参数沿用 setBrowserMode 选定的模式）：begin 后立即等回调。 */
   readonly startLogin: (useSystemBrowser?: boolean) => Promise<AccountLoginReceipt | null>;
-  /** 只发起：拿到单槽 attempt 与登录地址后返回，不等待回调（弹层分步流程用）。 */
-  readonly beginLogin: (useSystemBrowser?: boolean) => Promise<number | null>;
-  /** 等回调并收尾：成功提示 / acceptance 警告 / 取消中性提示（旧 complete 语义）。 */
-  readonly completeLogin: () => Promise<AccountLoginReceipt | null>;
   readonly cancelLogin: () => Promise<void>;
   readonly setBrowserMode: (useSystemBrowser: boolean) => void;
 }
@@ -85,7 +82,7 @@ export function useAccountLogin(commands: AccountLoginCommands): AccountLoginRes
   // complete + 三类收尾（旧 L467-494）：成功提示、acceptance=failed 只警告、取消走中性提示。
   const settle = useCallback(async (attemptId: number): Promise<AccountLoginReceipt | null> => {
     completingRef.current = true;
-    // 已点「我已完成登录」= 等待真实结果：弹层按旧实现置收尾态（按钮禁用 + 等待文案），
+    // 已进入等待真实结果（自动收尾）= 弹层置收尾态（旧实现同一条阻塞链），
     // 期间取消仍可发（取消太晚的 settling 与这里同形，不改命令语义）。
     setPhase("settling");
     try {
@@ -139,14 +136,7 @@ export function useAccountLogin(commands: AccountLoginCommands): AccountLoginRes
     }
   }, [clearSlot, setSlot, systemBrowser]);
 
-  // 等回调：槽为空或已在收尾中即不重复发 complete（同一 attempt 只收尾一次）。
-  const completeLogin = useCallback(async (): Promise<AccountLoginReceipt | null> => {
-    const current = attemptRef.current;
-    if (current === null || completingRef.current) return null;
-    return settle(current);
-  }, [settle]);
-
-  // 旧单步契约（发起 + 等待）：保留给不需要分步的调用方。
+  // 旧单步契约（发起 + 等待，旧 L444-499 同形）：begin 成功后立即等回调，不需要用户再点任何按钮。
   const startLogin = useCallback(async (useSystemBrowser?: boolean) => {
     const attemptId = await beginLogin(useSystemBrowser);
     return attemptId === null ? null : settle(attemptId);
@@ -154,7 +144,7 @@ export function useAccountLogin(commands: AccountLoginCommands): AccountLoginRes
 
   // 取消请求的三类收尾语义（旧 L579-598）：成功取消不打扰（complete 以 login_cancelled
   // 收尾）；其余三类各自提示，不改 attempt 槽（真实结果仍由 complete 落地）。
-  // 未进入 complete 时（尚未点「我已完成登录」）取消即收尾：清槽，下一轮可再发起。
+  // 未进入 complete 时（begin 后收尾尚未开始）取消即收尾：清槽，下一轮可再发起。
   const cancelLogin = useCallback(async () => {
     const current = attemptRef.current;
     if (current === null) return;
@@ -171,5 +161,5 @@ export function useAccountLogin(commands: AccountLoginCommands): AccountLoginRes
 
   const setBrowserMode = useCallback((useSystemBrowser: boolean) => setSystemBrowser(useSystemBrowser), []);
 
-  return { attempt, loginUrl, phase, error, startLogin, beginLogin, completeLogin, cancelLogin, setBrowserMode };
+  return { attempt, loginUrl, phase, error, startLogin, cancelLogin, setBrowserMode };
 }
