@@ -17,6 +17,7 @@
 | K-09 | 已定案 | 有意变更 | WB 会话时间格式变化，接受新格式 |
 | K-11 | 已定案 | 有意变更 | WB 设置页读取门禁改「可见才读」 |
 | K-13 | 已定案 | 有意修复 | 产品徽标颜色恢复为设计靛蓝 |
+| K-14 | 已定案 | 有意变更（可见） | 总览页空态形态由横排改居中（迁移共享 EmptyState 的后果） |
 | K-03 | **已闭环** | 可放弃差异 | 合并页与旧页三处表现差异（判定可放弃） |
 | K-04 | **已闭环** | 已修复 | 合并页页头四个 WB 动作未接线 → P4c-9b-1 修复 |
 | K-08 | **已闭环** | 已修复 | 主库消息「思考轨迹」展开列表 → P4e-7/8 接线 |
@@ -118,6 +119,14 @@ G6 消息着色/接力 tab 的 DOM 断言（纯派生 `tests/libraryRelayLegs.te
 - 修复（P5-1b）：① guard 字面色值规则新增根聚合入口 `src/styles.css`，盲区并入扫描域；② 9 处字面色值全部 token 化——TRAE 走既有 `--accent`，中性走既有 `--text-3`，WorkBuddy 紫调新增 `--product-wb`（值取自原字面 #a78bfa，视觉零变化）；三处半透明底/描边统一改 `color-mix(in srgb, <token> 14%|32%, transparent)`；③ 两个悬空变量**不再被引用**，故不在 tokens.css 里为错误命名补定义（补定义会让 Bootstrap 蓝/石板灰变成「合法 token」，与契约冲突）。
 - **可见变化（有意）**：TRAE 徽标 Bootstrap 蓝 #3b82f6 → 设计靛蓝 **#4f46e5**；中性徽标 slate-400 → `--text-3` **#9aa3b5**（肉眼近乎不可辨）；WorkBuddy 徽标颜色零变化。
 - 判定：**有意修复，非回归**。护栏：`node scripts/ui-guard.mjs` 现覆盖该文件（探针实测注入 `#123456` 即报「新增 1 / 既有 0」、exit 1）。**无新增单元测试**（颜色属视觉层，由 guard + DESIGN_TOKENS 契约守护）。
+
+### K-14 总览页空态形态：横排 → 居中（FIX-6 遗留收尾，2026-10-25，决定接受）
+
+- **旧实现**（P4a 合并页之前，见 `50b4f15^` 的 `src/pages/OverviewPage.tsx:211`）：空态是**单个 `<p>`** —— `<BookOpen size={14} />` 与文案同处一行，靠 `.overview-page__empty-hint` 的 `display:flex; align-items:center; gap:7px` 排成**横排一行**（图标在左、文字在右）。
+- **迁移后**（P4a 起改用 `shared/EmptyState`）：根元素变为 `.empty-state`，基类是**竖向居中**（`flex-direction: column` + `align-items: center` + `justify-content: center`，gap 6px）。于是同一份旧 CSS 变成残留：`display: flex` 与 `align-items: center` 与基类**同值**（纯冗余），`gap: 7px` **覆盖**基类的 6px（真冲突）；而 `flex-direction` 从未被覆写，所以迁移后实际已是竖向——只是间距仍被旧值污染。
+- 处理（FIX-8）：删除这三条覆写，保留 `margin / color / font-size` 与 `svg` 的 `flex / color`。类名**保留**：它是 `tests/App.test.tsx`（3 处）依赖的锚点，`EmptyState` 用 `className` 钩子承接。
+- **可见变化（有意，接受）**：总览页空态由「图标与文案横排一行」变为「图标在上、文案在下、整体居中」，行内间距 7px → 6px。判定依据：与全站其余空态（账号页、库页、签到页、环境页、设置页）**形态一致**，这正是迁移共享组件的目的；差异只在排布与 1px 间距，文案、图标、testid 与触发条件全部不变。
+- 非回归，故不补测试：形态属视觉层，由 `.empty-state` 基类单点定义（`tests/EmptyState.test.tsx` 覆盖组件契约）；`tests/App.test.tsx` 的 `overview-empty-hint` 锚点断言仍全绿。
 
 ---
 

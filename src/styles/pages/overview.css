@@ -133,10 +133,13 @@
   gap: 10px;
 }
 
+/* FIX-6 遗留（FIX-8 清理）：display / align-items / gap 三条是旧实现的残留——
+   旧空态是单个 <p>（图标 + 文案同一行），靠这三条排成横排；迁到共享 EmptyState 后
+   根元素已是 .empty-state（flex-direction: column + 居中 + gap 6px），三条只剩副作用：
+   display 与 align-items 与基类同值（冗余），gap:7px 覆盖基类的 6px（真冲突）。
+   删掉后空态完全回到基类口径。类名保留为测试/e2e 锚点（EmptyState 的 className
+   钩子），只负责文案色与字号。视觉变化登记见 KNOWN-ISSUES.md K-14。 */
 .overview-page__empty-hint {
-  display: flex;
-  align-items: center;
-  gap: 7px;
   margin: 0;
   color: var(--text-2);
   font-size: 13px;

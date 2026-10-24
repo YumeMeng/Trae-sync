@@ -1,7 +1,7 @@
 /* WorkBuddy 产品域页面（P17-T5 并列骨架一期；P18-B3 视觉对齐后收缩）。
    徽章已统一走 accounts.css 的 G10 slot-badge 体系；账号池/自动签到清单
    已对齐 account-list/account-item 行结构；签到页容器复用 checkin-page。
-   本文件仅保留 WB 独有的玻璃信息卡与两列信息行。 */
+   本文件仅保留 WB 独有的玻璃信息卡。 */
 
 /* 页面容器：与既有页面同一网格节奏（窄内容列，卡间 16px）。 */
 .workbuddy-page {
@@ -41,37 +41,11 @@
   margin-top: 4px;
 }
 
-/* 信息行：label 定宽左列 + value 右列（可换行）。 */
-.workbuddy-row {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.workbuddy-row__label {
-  flex: 0 0 8.5em;
-  color: var(--text-3);
-}
-
-.workbuddy-row__value {
-  min-width: 0;
-  color: var(--text-1);
-  font-weight: 550;
-}
+/* 两列信息行（.workbuddy-row 家族）已随 InfoRow.tsx 删除（FIX-8 死代码清理）：
+   该组件零引用，样式类因此失去唯一使用者。 */
 
 /* 状态徽章已删除（P18-B3）：统一走 accounts.css 的 G10 slot-badge 体系
    （WorkBuddyLoginSlotBadge / WorkBuddyPoolSlotBadge / CheckinSlotBadge）。
    账号池清单样式已删除（P18-B3）：对齐 AccountCenter 的
    account-list / account-item 行结构（accounts.css 承载）。 */
 
-@media (max-width: 720px) {
-  .workbuddy-row {
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .workbuddy-row__label {
-    flex-basis: auto;
-  }
-}
