@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, UserPlus } from "lucide-react";
 import type { AppPage } from "../../components/NavigationRail";
 import { loadCheckinSnapshot, type CheckinSnapshot } from "../../platform/checkin";
-import { EmptyState } from "../../ui/EmptyState";
+import { EmptyState } from "../../components/shared/EmptyState";
 import { CheckinRows } from "./CheckinRows";
 import { AutoCheckinResults, type AutoResultRow } from "./components/AutoCheckinResults";
 import { CheckinBatchBar } from "./components/CheckinBatchBar";

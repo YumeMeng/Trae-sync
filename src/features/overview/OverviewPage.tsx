@@ -5,7 +5,7 @@ import type { WorkspaceStateDto } from "../../types/workspace";
 import { loadOverview, type OverviewSnapshot } from "../../platform/overview";
 import { EMPTY_VIEW, overviewViewFor } from "./stats";
 import { Badge } from "../../ui/Badge";
-import { EmptyState } from "../../ui/EmptyState";
+import { EmptyState } from "../../components/shared/EmptyState";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { Stat } from "../../ui/Stat";
 import { StatStrip } from "../../ui/StatStrip";

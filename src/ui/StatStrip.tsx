@@ -6,8 +6,8 @@ import type { ReactNode } from "react";
  */
 export interface StatStripProps {
   children: ReactNode;
-  /** 页面既有栅格样式钩子。 */
-  className?: string;
+  /** 页面既有栅格样式钩子（必传；FIX-6：默认 .ui-stat-strip 在 CSS 中不存在）。 */
+  className: string;
   testId?: string;
   /** 读屏上下文名称。 */
   label?: string;
@@ -15,7 +15,7 @@ export interface StatStripProps {
 
 export function StatStrip({
   children,
-  className = "ui-stat-strip",
+  className,
   testId,
   label,
 }: StatStripProps) {

@@ -524,3 +524,18 @@
   align-items: center;
   gap: 8px;
 }
+
+/* ===== FIX-6：ui 原子的样式归属（L3） =====
+   src/ui/ 下原子本身不带样式，类名必须在这里有真规则，否则就是裸渲染。
+   已收口情况：
+   - Badge  → 复用既有 .status-badge 家族（components.css 本层），不新增类名；
+   - Stat / StatStrip → 不自带类名，样式钩子由调用方按域传入（页面层 L4）；
+   - EmptyState → 已删除重复实现，统一走 .empty-state 家族（base.css L2）；
+   - SectionHeader → 仅带右侧动作时才产生包裹层，规则见下。 */
+.ui-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+}

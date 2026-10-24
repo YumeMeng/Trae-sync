@@ -25,15 +25,13 @@ export interface StatProps {
   /** warn = 该指标当前读不到（需要处理，非错误）。 */
   tone?: "warn";
   testId?: string;
-  classes?: StatClasses;
+  /**
+   * 样式钩子（必传）。FIX-6：曾默认输出 .ui-stat*，但四层 CSS 里没有任何
+   * .ui-stat 规则——用默认值即裸渲染。按文件头契约「样式由使用方按域传入」，
+   * 这里不给默认值，缺样式钩子直接编译失败，而不是静默裸渲染。
+   */
+  classes: StatClasses;
 }
-
-const DEFAULT_CLASSES: StatClasses = {
-  root: "ui-stat",
-  value: "ui-stat__value",
-  label: "ui-stat__label",
-  note: "ui-stat__note",
-};
 
 export function Stat({
   value,
@@ -42,7 +40,7 @@ export function Stat({
   hint,
   tone,
   testId,
-  classes = DEFAULT_CLASSES,
+  classes,
 }: StatProps) {
   return (
     <div
