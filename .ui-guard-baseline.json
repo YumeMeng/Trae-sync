@@ -1,7 +1,120 @@
 {
-  "version": 1,
+  "version": 2,
   "generatedBy": "scripts/ui-guard.mjs --update-baseline",
-  "note": "UI-CHARTER §3/§4 债务基线（按「文件 + 规则」计数）。债务只允许收敛；新增违规必须修掉或按宪章 §8 登记例外，禁止重写基线掩盖。",
-  "totalViolations": 0,
-  "entries": []
+  "note": "UI-CHARTER §3/§4 债务基线。计数型规则按「文件 + 规则」计数；幅度型规则（hook-line-budget / feature-dir-budget）登记当前超标幅度 budget，只允许收敛。note 字段写超标原因。债务只允许收敛；新增违规必须修掉或按宪章 §8 登记例外，禁止重写基线掩盖。",
+  "totalViolations": 16,
+  "entries": [
+    {
+      "file": "src/features/accounts",
+      "rule": "feature-dir-budget",
+      "count": 1,
+      "budget": 40,
+      "note": "待拆分：账号 feature 一个目录装了「池（账号列表）/ 详情 / OAuth 登录 / 三种切号」四域，40 文件里 21 个 hook + 18 个组件 + 1 个页面。建议按 detail/（详情子域）与 pool/（池子域）拆子目录或拆 feature，退出条件：目录 ≤25 文件。"
+    },
+    {
+      "file": "src/features/accounts/components/useAccountLogin.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 165,
+      "note": "待拆分：收尾文案表 ACCEPTANCE_REASON + acceptanceReasonText 约 20 行可外移到 loginCopy.ts；主 hook 本体 103 行，外移后回到预算内。"
+    },
+    {
+      "file": "src/features/accounts/components/useAccountLoginFlow.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 189,
+      "note": "待拆分：未登记产品的 fail-closed 命令桩（UNAVAILABLE_LOGIN_COMMANDS）与 PageLogin 类型约 40 行可外移；主 hook 本体 119 行。"
+    },
+    {
+      "file": "src/features/accounts/components/useAccountsSnapshot.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 153,
+      "note": "待拆分：两个产品读取器 readTrae/readWorkBuddy 与 READERS 登记表可抽 accountsReaders.ts（与 useEnvironmentSnapshot 同法）；主 hook 本体仅 53 行。"
+    },
+    {
+      "file": "src/features/accounts/components/useDetailActions.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 180,
+      "note": "待拆分：五个详情动作的分发与确认文案（formatCredits 等）可外移到 detailActionCopy.ts；主 hook 本体 126 行。"
+    },
+    {
+      "file": "src/features/accounts/components/usePoolHeaderActions.tsx",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 239,
+      "note": "待拆分：206 行是纯类型声明（PagePoolActions / PoolHeaderActionsInput 等 8 个 interface），可整体外移到 poolActions.types.ts；主 hook 本体 132 行，类型一外移即回到预算内。"
+    },
+    {
+      "file": "src/features/accounts/components/useRowActions.tsx",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 225,
+      "note": "待拆分：189 行是纯类型声明（RowActionsInput / 三种切号接缝等 7 个 interface），可外移到 rowActions.types.ts；主 hook 本体 149 行（已贴线），类型外移后回到预算内。"
+    },
+    {
+      "file": "src/features/environment/components/useEnvironmentActions.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 167,
+      "note": "待拆分：启停/关闭/修复/捕获四条动作共用一套文案模板（fill 与 IDLE 常量），可抽 environmentActionCopy.ts；主 hook 本体 94 行。"
+    },
+    {
+      "file": "src/features/environment/components/useEnvironmentDialogs.tsx",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 197,
+      "note": "待拆分：创建/改名/删除三只弹层共用一套会话状态（NameSession / DeleteSession），建议按弹层拆成 useEnvironmentNameDialog + useEnvironmentDeleteDialog；主 hook 本体 123 行。"
+    },
+    {
+      "file": "src/features/environment/components/useEnvironmentSnapshot.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 191,
+      "note": "待拆分：产品读取器 readTrae/readWorkBuddy/readSecondaryCheckups 与 READERS 表可抽 environmentReaders.ts；主 hook 本体仅 79 行。"
+    },
+    {
+      "file": "src/features/environment/components/useIncorporateCleanup.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 203,
+      "note": "待拆分：收编（关实例→单事务→重启）与空项目清理两组编排挤在一个 hook，建议拆 useIncorporateEnv + useEnvironmentCleanup；主 hook 本体 107 行。"
+    },
+    {
+      "file": "src/features/library",
+      "rule": "feature-dir-budget",
+      "count": 1,
+      "budget": 36,
+      "note": "待拆分：库 feature 同时承载 TRAE 与 WorkBuddy 两个产品面 + 插件/合并/归档四组，36 文件里 17 个 hook。建议按 library/trae/ 与 library/workbuddy/ 拆子目录，退出条件：目录 ≤25 文件。"
+    },
+    {
+      "file": "src/features/library/components/useArchiveActions.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 201,
+      "note": "待拆分：草稿/视图/折叠/恢复四态合一，恢复态（recoveryOf 与四条恢复指引文案）可抽 useArchiveRecovery；主 hook 本体 115 行。"
+    },
+    {
+      "file": "src/features/library/components/useLibraryDeleteActions.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 170,
+      "note": "待拆分：TRAE 批量删除+归档 与 WB 软删+彻底删 四条链合一，建议按产品拆 useTraeDeleteActions / useWbDeleteActions；主 hook 本体 108 行。"
+    },
+    {
+      "file": "src/features/library/components/useTraeLibrary.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 153,
+      "note": "待拆分：三个读取器 readViewer/readEnvInfo/readTraeSide 与 EMPTY_READS 等常量可抽 traeLibraryReaders.ts；主 hook 本体仅 73 行。"
+    },
+    {
+      "file": "src/hooks/useArchiveDraft.ts",
+      "rule": "hook-line-budget",
+      "count": 1,
+      "budget": 223,
+      "note": "待拆分：草稿持久化的五个纯函数（storageKey / draftToDto / dtoToDraft / readLegacyDraft / draftHasChanges）与 localStorage 迁移逻辑可抽 archiveDraftStorage.ts；主 hook 本体 113 行。"
+    }
+  ]
 }
