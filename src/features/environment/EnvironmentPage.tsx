@@ -7,7 +7,7 @@ import {
   readMasterCheckup, renameEnvironment, repairMasterCurrentAccount,
 } from "../../platform/environment";
 import { readManagedAccountState } from "../../platform/accounts";
-import { ENV_TEXTS, type EnvironmentView } from "./config";
+import { ENV_TEXTS, envCapabilitiesFor, type EnvironmentView } from "./config";
 import { deriveCheckupView } from "./traeEnvironment";
 import { environmentViewFor, type EnvironmentSnapshot } from "./registry";
 import { useEnvironmentBusy } from "./components/useEnvironmentBusy";
@@ -20,8 +20,10 @@ import { EnvironmentCapture } from "./components/EnvironmentCapture";
 import { useEnvironmentDialogs } from "./components/useEnvironmentDialogs";
 import { useEnvironmentIncorporation } from "./components/useEnvironmentIncorporation";
 import { useEnvironmentLogin } from "./components/useEnvironmentLogin";
-import { ASSEMBLERS, busyActionIdsOf, wbExtrasOf, type PageUi } from "./components/assembleEnvironment";
+import { ASSEMBLERS, busyActionIdsOf, deepHealthActionIdOf, wbExtrasOf, type PageUi } from "./components/assembleEnvironment";
 import { environmentActionDispatch } from "./components/environmentActionDispatch";
+import { useEnvironmentDeepHealth } from "./components/useEnvironmentDeepHealth";
+import { checkWorkBuddyLoginHealth } from "../../platform/workbuddyAdapter";
 
 /**
  * 环境页装配（P4d-8a-1 读取渲染 + 8a-2 动作接线 + 8a-2b 弹层 + 8a-2c 收编/清理/登录收尾）。
@@ -57,6 +59,9 @@ const LIFECYCLE_COMMANDS = {
   delete: (envId: string) => deleteEnvironment({ envId }),
   preview: (envId: string) => readEnvironmentDeletePreview({ envId }),
 } as const;
+
+/** 深度健康检测命令（FIX-2）：只读探针，零写；能力表 loginHealth=deep-health 的产品才有入口。 */
+const DEEP_HEALTH_COMMANDS = { check: () => checkWorkBuddyLoginHealth() } as const;
 
 /** 注入给 useEnvironmentActions 的命令（主库与副环境同一入口，按 envId 转接两条后端命令）。 */
 const ACTION_COMMANDS = {
@@ -118,8 +123,17 @@ function EnvironmentSkeletonBody({ error, onRetry, retrying }: {
 export function EnvironmentPage({
   active, productId, onOpenMasterDetail, onOpenLibraryDetail, onOpenEnvDetail, onAction,
 }: EnvironmentPageProps) {
-  const { snapshot: data, loading, error, refreshLocal, refreshFull } = useEnvironmentSnapshot(productId, active);
+  const {
+    snapshot: data, loading, error, refreshLocal, refreshFull, writeWorkBuddyDeepHealth,
+  } = useEnvironmentSnapshot(productId, active);
   const { busy, incorporateStage, patchBusy } = useEnvironmentBusy(productId, active);
+  // 深度健康检测（FIX-2）：命令在页面内执行、忙碌位就地落地、回执写回数据面——
+  // 旧 WorkBuddyEnvironmentPage L184-194 的接线搬回页面，不再依赖 onAction 消费者。
+  // 能力表未声明 deep-health 的产品点击原样透出（行为不变）。
+  const deepHealth = useEnvironmentDeepHealth({
+    commands: DEEP_HEALTH_COMMANDS, patchBusy, onResult: writeWorkBuddyDeepHealth,
+    enabled: envCapabilitiesFor(productId).loginHealth === "deep-health",
+  });
   const [pending, setPending] = useState(false); // 非空即本地刷新在跑（刷新按钮转圈 + 防连点）
   const [captureNotice, setCaptureNotice] = useState<CaptureNotice | null>(null);
   // 动作 hook：命令经 ACTION_COMMANDS 注入，忙碌位就地写回 useEnvironmentBusy（单一状态真源）。
@@ -192,6 +206,7 @@ export function EnvironmentPage({
     view, assembled, refreshId, refresh, refreshLocal, refreshFull, emit, onOpenMasterDetail, onOpenEnvDetail,
     launchEnv, repairMaster, captureAccount, setCaptureNotice,
     dialogs: { openCreate, openRename, openDelete, openClose }, incorporation, login,
+    deepHealthActionId: deepHealthActionIdOf(view), runDeepHealth: deepHealth.run,
   });
   // 装配表产出的区块（副环境体检）自此走完整分发，不再原样透出。
   dispatchRef.current = handleAction;

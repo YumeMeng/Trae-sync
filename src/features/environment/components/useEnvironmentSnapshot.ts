@@ -2,9 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { listEnvironments, readEnvironmentState, readMasterCheckup, readMasterSelfCheck } from "../../../platform/environment";
 import { checkWorkBuddyLoginHealth, fetchWorkBuddyProbeInfo, loadWorkBuddySessionHealth } from "../../../platform/workbuddyAdapter";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
+import type { WorkBuddyDeepHealthDto } from "../../../types/product";
 import type { EnvironmentListItemDto } from "../../../types/environment";
 import type { MasterCheckupDto } from "../../../types/masterLibrary";
-import { ENV_TEXTS } from "../config";
+import { ENV_TEXTS, envCapabilitiesFor } from "../config";
 import type { TraeEnvironmentSnapshot } from "../traeEnvironment";
 import type { WorkBuddyEnvironmentSnapshot } from "../workbuddyEnvironment";
 
@@ -29,6 +30,9 @@ export type EnvironmentData =
   | { readonly productId: "workbuddy"; readonly workbuddy: WorkBuddyEnvironmentData };
 
 type ReadMode = "full" | "local";
+
+/** 运行态轮询间隔（FIX-3 / Spec 审查 B-3；旧 EnvironmentPage L177-197 的 5000ms）。 */
+const LIVE_STATS_INTERVAL_MS = 5000;
 
 /** 体积合并：新列表不带体积时按 env_id 沿用旧值（体积遍历较重，轻刷新不请求）。 */
 function mergeSizes(previous: readonly EnvironmentListItemDto[] | null, next: readonly EnvironmentListItemDto[]): readonly EnvironmentListItemDto[] {
@@ -98,6 +102,11 @@ export interface EnvironmentSnapshotResult {
   readonly refreshLocal: () => Promise<EnvironmentReadOutcome>;
   /** 全量读取（带体积 + 重聚合体检）：修复类动作会改变体检聚合口径，必须走这条（旧页 L157 整组重读）。 */
   readonly refreshFull: () => Promise<EnvironmentReadOutcome>;
+  /**
+   * 深度检测结果就地写回（FIX-2）：按钮回执直接落进数据面，不整组重读——
+   * 重读会再发一次探针（IPC 有成本），且会拿另一次探测结果覆盖刚到的回执。
+   */
+  readonly writeWorkBuddyDeepHealth: (deepHealth: WorkBuddyDeepHealthDto) => void;
 }
 
 /** @param productId 与 registry / 能力表同键的产品；@param active 页面可见才读取。 */
@@ -110,6 +119,9 @@ export function useEnvironmentSnapshot(productId: string, active: boolean): Envi
   // 渲染期写入的读取快照：load 经 ref 取上一次数据与可见性，state 不进依赖。
   const latest = useRef({ active, snapshot });
   latest.current = { active, snapshot };
+  // 在途读取计数（FIX-3）：5 秒轮询遇到「已有读取在跑」就跳过这一拍，避免抢占代次把
+  // 显式整组重读（带体检聚合、耗时长）的结果作废。
+  const inFlight = useRef(0);
   // 产品切换 / 页面隐藏：立即作废在途读取并清态，旧数据与错误不得泄露到新首帧。
   useLayoutEffect(() => {
     generation.current += 1; setSnapshot(null); setError(null); setLoading(false);
@@ -122,6 +134,7 @@ export function useEnvironmentSnapshot(productId: string, active: boolean): Envi
     const current = latest.current.snapshot;
     const previous = current === null ? null : (current as unknown as Record<string, unknown>)[reader.key];
     setLoading(true); setError(null);
+    inFlight.current += 1;
     try {
       const next = await reader.read(mode, previous);
       if (ticket === generation.current) setSnapshot(next);
@@ -135,6 +148,7 @@ export function useEnvironmentSnapshot(productId: string, active: boolean): Envi
       if (current === null) { setSnapshot(null); setError(message); }
       return { ok: false, error: message };
     } finally {
+      inFlight.current -= 1;
       if (ticket === generation.current) setLoading(false);
     }
   }, [productId]);
@@ -152,5 +166,26 @@ export function useEnvironmentSnapshot(productId: string, active: boolean): Envi
     if (!latest.current.active) return READ_OK;
     return load("full");
   }, [load]);
-  return { snapshot, loading, error, refreshLocal, refreshFull };
+  // 运行态轮询（FIX-3 / Spec 审查 B-3；旧 EnvironmentPage L177-197 逐条对齐）：
+  // 主库可能被用户在 TRAE 内直接关闭/启动，页面停留期间每 5 秒校准运行态与列表。
+  // 只跑「能力表声明 five-second-poll」的产品（WB 为 manual-only，零定时器）；
+  // 只走 refreshLocal（不带体积、不重聚合体检）；失败静默——轮询不弹通知、不翻错误卡；
+  // 页面不可见（active=false / 窗口隐藏）即清定时器或跳过这一拍。
+  useEffect(() => {
+    if (!active) return;
+    if (envCapabilitiesFor(productId).liveStats !== "five-second-poll") return;
+    const timer = window.setInterval(() => {
+      if (!latest.current.active || inFlight.current > 0) return; // 已切页 / 有读取在跑：跳过这一拍
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refreshLocal(); // 返回值是失败原因，轮询有意不消费（静默重试下一拍）
+    }, LIVE_STATS_INTERVAL_MS);
+    return () => { window.clearInterval(timer); };
+  }, [active, productId, refreshLocal]);
+  // 深度检测回执写回（FIX-2）：只合并到同一产品的快照上；产品已切换 / 已清态时原样丢弃，
+  // 绝不把 WB 回执塞进别的产品载荷（判别字段是唯一分派依据，不做产品相等判断以外的事）。
+  const writeWorkBuddyDeepHealth = useCallback((deepHealth: WorkBuddyDeepHealthDto) => {
+    setSnapshot((current) => current === null || current.productId !== "workbuddy" ? current
+      : { ...current, workbuddy: { ...current.workbuddy, deepHealth } });
+  }, []);
+  return { snapshot, loading, error, refreshLocal, refreshFull, writeWorkBuddyDeepHealth };
 }

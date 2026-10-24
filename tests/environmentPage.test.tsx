@@ -359,4 +359,51 @@ describe("WorkBuddy 环境页（只读状态卡，无启停）", () => {
     expect(client).toHaveTextContent("未运行"); expect(client).toHaveTextContent("未知");
     expect(screen.getByTestId("workbuddy-env-deep-result")).toHaveTextContent("客户端未运行，仅本地检测"); expect(screen.getByTestId("workbuddy-env-health-card")).toHaveTextContent("将过期");
   });
+  // FIX-2（Spec 审查 B-2 回归）：按钮此前只 emit、无消费者——命令不发、忙碌位永不为真。
+  // 断言三件事：命令真被调用、执行中按钮禁用且转「检测中…」、回执渲染进深度结果徽章。
+  it("深度检测按钮：点击即调用 check_workbuddy_login_health，执行中禁用，回执渲染进结果徽章", async () => {
+    let resolveCheck: ((value: unknown) => void) | null = null;
+    mockRoute("get_workbuddy_session_health", () => wbSession);
+    // 首读也走同一命令：第一次同步返回旧回执，第二次（点击）挂起以观察忙碌态。
+    let checkCalls = 0;
+    mockRoute("check_workbuddy_login_health", () => {
+      checkCalls += 1;
+      if (checkCalls === 1) return { status: "active", live_status: "client_offline" };
+      return new Promise((resolve) => { resolveCheck = resolve; });
+    });
+    mockRoute("get_workbuddy_probe_info", () => wbProbe);
+    await mountWorkbuddy();
+    const button = screen.getByTestId("workbuddy-env-deep-health-button");
+    expect(screen.getByTestId("workbuddy-env-deep-result")).toHaveTextContent("客户端未运行，仅本地检测");
+    fireEvent.click(button);
+    // 命令已发（首读 1 次 + 点击 1 次），执行中按钮禁用并转「检测中…」。
+    await waitFor(() => expect(mockInvoke.mock.calls.filter((call) => call[0] === "check_workbuddy_login_health").length).toBe(2));
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveTextContent("检测中…");
+    await act(async () => { resolveCheck?.({ status: "active", live_status: "verified" }); });
+    // 回执写回数据面：徽章与卡片状态随即更新，按钮恢复可用。
+    await waitFor(() => expect(screen.getByTestId("workbuddy-env-deep-result")).toHaveTextContent("已验证可用"));
+    expect(button).toBeEnabled(); expect(button).toHaveTextContent("立即检测");
+    expect(screen.getByTestId("workbuddy-env-client-runtime")).toHaveTextContent("运行中（凭据实时回读通过）");
+    // 只读动作：不整组重读（零体积读取、零额外探针），避免重复消耗 IPC。
+    expect(fullListCalls()).toBe(0);
+    expect(notifyMock.error).not.toHaveBeenCalled();
+  });
+  it("深度检测失败：只提示不吞上一次结果，按钮恢复可用", async () => {
+    let checkCalls = 0;
+    mockRoute("get_workbuddy_session_health", () => wbSession);
+    mockRoute("check_workbuddy_login_health", () => {
+      checkCalls += 1;
+      if (checkCalls === 1) return { status: "active", live_status: "verified" };
+      throw new Error("workbuddy_real_mode_required");
+    });
+    mockRoute("get_workbuddy_probe_info", () => wbProbe);
+    await mountWorkbuddy();
+    fireEvent.click(screen.getByTestId("workbuddy-env-deep-health-button"));
+    await waitFor(() => expect(notifyMock.error).toHaveBeenCalledWith(
+      "WorkBuddy：健康检测未完成——WorkBuddy 功能只在本机真实数据模式下可用，演示模式不可用。"));
+    // 旧 WB L190 口径：失败不清结果，徽章保持上一轮回执。
+    expect(screen.getByTestId("workbuddy-env-deep-result")).toHaveTextContent("已验证可用");
+    expect(screen.getByTestId("workbuddy-env-deep-health-button")).toBeEnabled();
+  });
 });

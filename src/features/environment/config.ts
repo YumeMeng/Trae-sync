@@ -191,7 +191,7 @@ export const ENV_TEXTS = {
   wbPool: "工具账号池", wbCaptured: "当前登录账号已保存到账号池", wbNotCaptured: "尚未保存到账号池", wbVersion: "客户端版本", wbInstallPath: "安装路径", wbDataRoot: "数据根目录", wbHealthCard: "登录域健康", wbLocalStatus: "本地登录态检测", wbLocalOk: "正常",
   wbLocalWarn: "将过期", wbLocalBad: "异常", wbDeepLabel: "深度检测（实时凭据回读）", wbDeepVerified: "已验证可用", wbDeepOffline: "客户端未运行，仅本地检测", wbDeepFailed: "探针失败，建议重启客户端", wbDetect: "立即检测", wbDetectHint: "检测本地登录态与客户端实时凭据（只读，不修改任何数据）",
   wbFileActive: "已登录（登录文件有效）", wbFileAccessExpired: "登录已过期（客户端运行中会自动刷新）", wbFileFullyExpired: "登录完全过期（请在客户端重新登录）", wbFileLoggedOut: "客户端已登出", wbFileMissing: "未找到登录文件（客户端从未登录）", wbFileUnknown: "状态未知",
-  wbMultiTitle: "多实例环境管理适配中", wbMultiText: "WorkBuddy 的多实例（--user-data-dir）可行性待实验票结论，实验通过前此处保持诚实说明。单实例客户端状态已在上方卡片呈现。", wbHealthFailure: "WorkBuddy：健康检测未完成——{reason}", wbNotifyPrefix: "WorkBuddy：",
+  wbMultiTitle: "多实例环境管理适配中", wbMultiText: "WorkBuddy 的多实例（--user-data-dir）可行性待实验票结论，实验通过前此处保持诚实说明。单实例客户端状态已在上方卡片呈现。", wbHealthFailure: "WorkBuddy：健康检测未完成——{reason}", wbNotifyPrefix: "WorkBuddy：", wbHealthRetry: "请稍后重试。",
 } as const;
 
 /** 文案占位符填充（builder 与本页弹层共用）：缺键保留原样，不吞占位符。 */

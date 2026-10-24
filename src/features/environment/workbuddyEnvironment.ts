@@ -34,6 +34,8 @@ export interface WorkBuddyEnvironmentView extends EnvironmentView {
     readonly healthCard: EnvCardView | null; // 登录域健康卡（health 未读到即 null）
     readonly clientRuntimeTestId: string; // 客户端运行状态徽章
     readonly deepResultTestId: string; // 深度检测结果徽章
+    /** 深度检测按钮的动作 id（FIX-2）：页面据它把点击接到命令执行，而不是只 emit。 */
+    readonly deepHealthActionId: string;
   };
 }
 
@@ -114,6 +116,7 @@ export function buildWorkBuddyEnvironmentView(snapshot: WorkBuddyEnvironmentSnap
     stats: null, backups: [], plugins: [], // 统计归详情页 / 备份归设置页 / WB 无插件体系
     texts: { fallbackFailure: ENV_TEXTS.actionFailure, loadFailure: ENV_TEXTS.wbLoadFailure, refreshFailedSuffix: ENV_TEXTS.actionFailure },
     workbuddy: { healthCard: health === null ? null : healthCardFor(snapshot, health, labels),
-      clientRuntimeTestId: WB_ENV_TEST_IDS.clientRuntime, deepResultTestId: WB_ENV_TEST_IDS.deepResult },
+      clientRuntimeTestId: WB_ENV_TEST_IDS.clientRuntime, deepResultTestId: WB_ENV_TEST_IDS.deepResult,
+      deepHealthActionId: WB_ENV_TEST_IDS.deepHealthButton },
   };
 }

@@ -110,6 +110,13 @@ export const busyActionIdsOf = (busy: EnvironmentBusyState): readonly string[] =
 export const wbExtrasOf = (view: EnvironmentView): WorkBuddyEnvironmentView["workbuddy"] | null =>
   "workbuddy" in view ? (view as WorkBuddyEnvironmentView).workbuddy : null;
 
+/**
+ * 深度检测动作 id（FIX-2）：WB 视图声明，其余产品为空串（该动作不存在，分发原样透出）。
+ * 页面据此把点击接到「命令 + 忙碌位 + 结果回写」，不再依赖 onAction 消费者（Spec 审查 B-2）。
+ */
+export const deepHealthActionIdOf = (view: EnvironmentView): string =>
+  "workbuddy" in view ? (view as WorkBuddyEnvironmentView).workbuddy.deepHealthActionId : "";
+
 /** 动作目标显示名：按卡片 id 从视图取（视图已含主库/副环境名，页面不拿 env_id 当文案）。 */
 export const cardNameOf = (view: EnvironmentView, envId: string): string | undefined =>
   view.master?.id === envId ? view.master.name

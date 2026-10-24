@@ -45,6 +45,14 @@ export interface ActionDispatchInput {
   readonly dialogs: Pick<EnvironmentDialogsResult, "openCreate" | "openRename" | "openDelete" | "openClose">;
   readonly incorporation: Pick<EnvironmentIncorporationResult, "openIncorporate" | "openCleanup">;
   readonly login: Pick<EnvironmentLoginResult, "openLogin">;
+  /**
+   * 深度检测动作 id（能力表 loginHealth=deep-health 才有值；空串 = 本产品无此动作，原样透出）。
+   * FIX-2：builder 产出 workbuddy-env-deep-health-button，此前只走到本函数末尾的 emit，
+   * 而 App 渲染环境页时未传 onAction——命令不发、checking 忙碌位永不为真（Spec 审查 B-2）。
+   */
+  readonly deepHealthActionId: string;
+  /** 深度检测执行（命令 + 忙碌位 + 结果回写都在 hook 里；undefined = 未接线，保留 emit 兜底）。 */
+  readonly runDeepHealth?: () => Promise<boolean>;
 }
 
 /** 卡片显示名：副环境缺省回退「辅助环境」（主库名由视图给，绝不显示 env_id）。 */
@@ -64,6 +72,7 @@ export function environmentActionDispatch(input: ActionDispatchInput): (actionId
   const {
     view, assembled, refreshId, refresh, refreshLocal, refreshFull, emit, onOpenMasterDetail, onOpenEnvDetail,
     launchEnv, repairMaster, captureAccount, setCaptureNotice, dialogs, incorporation, login,
+    deepHealthActionId, runDeepHealth,
   } = input;
 
   // 动作分发（旧页口径）：启动与页头刷新只校准运行态与列表；其余动作改变列表/体检聚合，一律整组重读。
@@ -147,6 +156,12 @@ export function environmentActionDispatch(input: ActionDispatchInput): (actionId
       dialogs.openDelete({ envId, name: secondaryNameOf(view, envId) });
       return;
     }
-    emit(actionId); // 其余动作（WB 深度检测等）原样透出
+    // WB 深度检测（FIX-2）：页面内直接执行（命令 + 忙碌位 + 结果回写），不再依赖 onAction 消费者。
+    // 能力表未声明 deep-health 的产品 deepHealthActionId 为空串，本分支不命中，仍走 emit 兜底。
+    if (deepHealthActionId !== "" && actionId === deepHealthActionId && runDeepHealth !== undefined) {
+      void runDeepHealth();
+      return;
+    }
+    emit(actionId); // 其余动作原样透出（App 未传 onAction 时即无消费者，须在接线层兜住）
   };
 }
