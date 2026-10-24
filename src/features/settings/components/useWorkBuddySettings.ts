@@ -3,21 +3,28 @@ import type { WorkBuddyBackupChainDto } from "../../../types/workbuddyBackup";
 import type { WorkBuddyAutoCheckinStatusDto } from "../../../platform/workbuddyAdapter";
 import type { WorkBuddyCheckinParticipationDto } from "../../../types/product";
 import { fetchWorkBuddyBackupChain } from "../../../platform/settings";
+import { notify } from "../../../platform/notify";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
 import type { WorkBuddySettingsSnapshot } from "../workbuddySettings";
 import type { SettingsPageData } from "./useSettings";
 import {
-  createWbBackup, deleteWbBackups, participateAllWb, readWbAuto, restoreWbBackup, saveWbAuto,
-  toggleWbAccount, wbCreateConfirmText, wbDeleteConfirmText,
+  createWbBackup, deleteWbBackups, participateAllWb, readWbAuto, restoreWbBackup,
+  saveWbAuto, toggleWbAccount, wbCreateConfirmText, wbDeleteConfirmText,
 } from "./settingsActionsWb";
-import type { ConfirmDialogState, SettingsActions } from "./settingsTypes";
+import type { ConfirmDialogState, SettingsActions, SettingsReadOutcome } from "./settingsTypes";
 
 /**
  * WB 设置页读取与动作 hook（P4f-5）：自动签到两路（status + 参与集，旧
  * WorkBuddyAutoCheckinSettings L24-31）+ 备份链（旧 WorkBuddyBackupSection L31-45）。
  * 读取门禁取 TRAE 口径——**旧 WB 是挂载即读，本票改为可见才读**（有意行为变更，见 KNOWN-ISSUES K-11）。
  * 四个备份动作、逐账号参与与批量参与均经 settingsActionsWb（命令经 platform/settings）。
+ *
+ * FIX-7（Standards M-9）：两路读取失败不再伪装成「没有」——失败路保留上次读到的数据（不清成
+ * null/[]），并把原因经 notify.error 如实上屏；备份链失败仍走既有 loadError 错误卡 + 重试入口。
  */
+const READ_FAILURE_CHAIN = "备份链暂时不可读取，请稍后重试。";
+const PREFIX = "WorkBuddy";
+
 export function useWorkBuddySettings(active: boolean): SettingsPageData {
   const [auto, setAuto] = useState<WorkBuddyAutoCheckinStatusDto | null>(null);
   const [participation, setParticipation] = useState<readonly WorkBuddyCheckinParticipationDto[]>([]);
@@ -31,28 +38,50 @@ export function useWorkBuddySettings(active: boolean): SettingsPageData {
   const [confirm, setConfirm] = useState<ConfirmDialogState | null>(null);
   // 自动签到两路的读取代次：晚到的旧响应不覆盖新值（与 TRAE 槽同法）。
   const generation = useRef(0);
-  const loadAuto = useCallback(async () => {
+  // 上次读到的两路值：单路失败时沿用（不清空，FIX-7「失败不伪装成没有」）。
+  const previous = useRef<{
+    status: WorkBuddyAutoCheckinStatusDto | null;
+    participation: readonly WorkBuddyCheckinParticipationDto[];
+  }>({ status: null, participation: [] });
+  const loadAuto = useCallback(async (): Promise<SettingsReadOutcome<unknown>> => {
     const ticket = ++generation.current;
-    const next = await readWbAuto();
+    const next = await readWbAuto(previous.current);
+    previous.current = { status: next.status, participation: next.participation };
     if (ticket === generation.current) { setAuto(next.status); setParticipation(next.participation); }
+    // 失败路已在 readWbAuto 内保留上次值：此处只把原因上屏，绝不报成成功。
+    for (const error of next.errors) notify.error(`${PREFIX}：${error}`);
+    return next.errors.length === 0
+      ? { ok: true, value: null }
+      : { ok: false, error: next.errors.join("；") };
   }, []);
-  const loadChain = useCallback(async () => {
+  const loadChain = useCallback(async (): Promise<SettingsReadOutcome<unknown>> => {
     setLoading(true);
     try {
-      setChain(await fetchWorkBuddyBackupChain());
+      const next = await fetchWorkBuddyBackupChain();
+      setChain(next);
       setLoadError(null);
+      return { ok: true, value: null };
     } catch (reason: unknown) {
-      setLoadError(safeUiErrorMessage(reason, "备份链暂时不可读取，请稍后重试。"));
+      // 读失败保留上次链（不清空），原因进 loadError 错误卡（带重试入口）。
+      const message = safeUiErrorMessage(reason, READ_FAILURE_CHAIN);
+      setLoadError(message);
+      return { ok: false, error: message };
     } finally {
       setLoading(false);
     }
   }, []);
   useEffect(() => {
     if (!active) return;
-    void loadAuto().catch(() => undefined);
+    void loadAuto();
     void loadChain();
   }, [active, loadAuto, loadChain]);
-  const io = { reloadAuto: loadAuto, reloadChain: loadChain };
+  // 动作路径的刷新：读失败原样抛回，保存类动作的 try/catch 据此仍报失败（不报成成功）。
+  const requireRead = async (outcome: Promise<SettingsReadOutcome<unknown>>): Promise<SettingsReadOutcome<unknown>> => {
+    const result = await outcome;
+    if (!result.ok) throw new Error(result.error);
+    return result;
+  };
+  const io = { reloadAuto: () => requireRead(loadAuto()), reloadChain: () => requireRead(loadChain()) };
   const pending = participation.filter((account) => !account.enabled).map((account) => account.profile_id);
   /** 备份动作收尾：成功才清多选与恢复目标（失败保留现场供重试）。 */
   const runBackup = (run: () => Promise<boolean>) => {

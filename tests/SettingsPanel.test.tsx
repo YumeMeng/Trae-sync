@@ -322,13 +322,16 @@ describe("设置面板", () => {
     expect(screen.getByTestId("master-backup-restore-hint")).toHaveTextContent(/不会被自动删除/);
     expect(screen.getByTestId("master-backup-restore-hint")).toHaveTextContent(/关闭 TRAE/);
 
-    // 读取失败（fixture 模式等）：分区整体消失（可插拔降级，不报错）。
+    // 读取失败（fixture 模式等）：FIX-7 起不再静默——失败保留上次读到的链（不清空成
+    // 「还没有备份」）并 notify.error 如实报因；旧行为「分区整体消失且不报错」是静默吞错，已改。
     failChain = true;
     rerender(<SettingsPanel active={false} />);
     rerender(<SettingsPanel active={true} />);
     await waitFor(() => {
-      expect(screen.queryByTestId("master-backup-section")).not.toBeInTheDocument();
+      expect(notifyMock.error).toHaveBeenCalledWith(expect.stringContaining("备份链暂时不可读取"));
     });
+    expect(screen.getByTestId("master-backup-section")).toBeInTheDocument();
+    expect(screen.getByText("现有 2 份")).toBeInTheDocument();
   });
 
   it("P5-4：点击立即备份提交命令并重读备份链", async () => {
