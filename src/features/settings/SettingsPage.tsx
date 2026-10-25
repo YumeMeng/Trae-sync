@@ -1,7 +1,7 @@
 import { ConfirmDialog } from "../../components/shared/ConfirmDialog";
 import { EmptyState } from "../../components/shared/EmptyState";
 import { SETTINGS_TEXTS, settingsCapabilitiesFor, type SettingsView } from "./config";
-import { settingsViewFor, type SettingsSnapshot } from "./registry";
+import { EMPTY_SETTINGS_VIEW, settingsReadGateFor, settingsViewFor } from "./registry";
 import { AutoCheckinSection } from "./components/AutoCheckinSection";
 import { BackupSection } from "./components/BackupSection";
 import { BackupLocationDialog, BackupRestoreDialog } from "./components/BackupDialogs";
@@ -11,20 +11,14 @@ import type { SettingsPageData } from "./components/useSettings";
 import type { SettingsActions } from "./components/settingsTypes";
 
 /**
- * 设置页装配（P4f-5）：页头 + 签到区 + 备份区 + 弹层（位置 / 恢复 / 单次确认）。
- * 数据由 useTraeSettings / useWorkBuddySettings 提供（命令经 platform/settings），视图模型由
- * registry.settingsViewFor 查表产出；本文件零产品相等判断、零 invoke(、零命令名、零自创文案——
- * 标题、锚点、禁用原因一律取自 SettingsView，动作 id 由各 hook 的 busyIds 注入。
- * 两产品差异全部在 builder 与能力表：签到参与清单、备份七项能力、弹层文案都按视图/能力出现。
+ * 设置页装配（P4f-5 / FIX-12b 收口）：页头 + 签到区 + 备份区 + 弹层（位置 / 恢复 / 单次确认）。
+ * 数据由 useTraeSettings / useWorkBuddySettings 提供（命令经 platform/settings），两 hook 各自返回
+ * **合法的一支** SettingsSnapshot；视图模型由 registry.settingsViewFor 查表产出，未登记产品直接渲染
+ * registry 的 EMPTY_SETTINGS_VIEW——本文件不再自持产品表、不拼装快照、不伪造快照，
+ * 零产品相等判断、零 invoke(、零命令名、零自创文案；标题、锚点、禁用原因一律取自 SettingsView，
+ * 动作 id 由各 hook 的 busyIds 注入。产品事实只在 registry 登记。
  */
 
-/** 每产品允许读取的 hook 开关（新增产品只加一行；页面不写 productId 相等判断）。 */
-const READ_GATES: Record<string, { readonly trae: boolean; readonly workbuddy: boolean }> = {
-  trae_cn: { trae: true, workbuddy: false },
-  workbuddy: { trae: false, workbuddy: true },
-};
-/** 未登记产品：两路都不读（fail-closed，页面按 registry 空视图渲染）。 */
-const NO_GATES = { trae: false, workbuddy: false } as const;
 /** 未登记产品的动作出口：全部空实现（不猜命令，也不假装能操作）。 */
 const NO_ACTIONS: SettingsActions = {
   toggleAuto: () => undefined, changeTime: () => undefined, toggleParticipation: () => undefined,
@@ -32,9 +26,9 @@ const NO_ACTIONS: SettingsActions = {
   toggleSelect: () => undefined, deleteSelected: () => undefined, openLocation: () => undefined,
   toggleCredentials: () => undefined, changeRetention: () => undefined, retry: () => undefined,
 };
-/** 未登记产品无数据面：空快照（无弹层、无忙碌位）。 */
-const NO_DATA: SettingsPageData = {
-  trae: null, workbuddy: null, actions: NO_ACTIONS, location: null, restore: null, confirm: null, busyIds: [],
+/** 未登记产品无数据面：空动作出口 + 无弹层 + 无忙碌位（快照不伪造，由页面直接取空视图）。 */
+const NO_DATA: Omit<SettingsPageData, "snapshot"> = {
+  actions: NO_ACTIONS, location: null, restore: null, confirm: null, busyIds: [],
 };
 
 export interface SettingsPageProps {
@@ -45,18 +39,15 @@ export interface SettingsPageProps {
 }
 
 export function SettingsPage({ active, productId }: SettingsPageProps) {
-  // 两路 hook 恒被调用（React 顺序稳定），可见性由读取门表决定：非当前产品恒 false，不发 IPC。
-  const gates = READ_GATES[productId] ?? NO_GATES;
-  const trae = useTraeSettings(active && gates.trae);
-  const workbuddy = useWorkBuddySettings(active && gates.workbuddy);
-  const data: SettingsPageData = gates.trae ? trae : gates.workbuddy ? workbuddy : NO_DATA;
-  // 快照判别字段与载荷字段同名同值（registry 契约）：按数据实际产出选一支，不按 productId 判断。
-  const snapshot: SettingsSnapshot = data.trae !== null
-    ? { productId: "trae_cn", trae: data.trae }
-    : data.workbuddy !== null
-      ? { productId: "workbuddy", workbuddy: data.workbuddy }
-      : { productId } as unknown as SettingsSnapshot;
-  const view: SettingsView = settingsViewFor(snapshot);
+  // 两路 hook 恒被调用（React 顺序稳定），可见性由 registry 读取门决定：非当前产品恒 false，不发 IPC。
+  const gate = settingsReadGateFor(productId);
+  const trae = useTraeSettings(active && gate.trae);
+  const workbuddy = useWorkBuddySettings(active && gate.workbuddy);
+  // 门与 hook 一一对应（registry 登记）：按门选支，不按 productId 判断；未登记产品无数据面（null）。
+  const pageData: SettingsPageData | null = gate.trae ? trae : gate.workbuddy ? workbuddy : null;
+  const data = pageData ?? NO_DATA;
+  // 未登记产品：直接渲染 registry 空视图（fail-closed），不伪造快照喂 builder。
+  const view: SettingsView = pageData === null ? EMPTY_SETTINGS_VIEW : settingsViewFor(pageData.snapshot);
   const actions = data.actions;
   const restore = data.restore;
   // 恢复弹层的 stamp 展示文案取对应链行（两产品时间格式不同，页面不重复格式化）。

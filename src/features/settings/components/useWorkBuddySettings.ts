@@ -5,7 +5,7 @@ import type { WorkBuddyCheckinParticipationDto } from "../../../types/product";
 import { fetchWorkBuddyBackupChain } from "../../../platform/settings";
 import { notify } from "../../../platform/notify";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
-import type { WorkBuddySettingsSnapshot } from "../workbuddySettings";
+import type { SettingsSnapshotOf } from "../registry";
 import type { SettingsPageData } from "./useSettings";
 import {
   createWbBackup, deleteWbBackups, participateAllWb, readWbAuto, restoreWbBackup,
@@ -130,12 +130,16 @@ export function useWorkBuddySettings(active: boolean): SettingsPageData {
     changeRetention: () => undefined, // WB 滚动单份在 create 内（无保留设置）
     retry: () => { void loadChain(); },
   };
-  const workbuddy: WorkBuddySettingsSnapshot = {
-    autoCheckin: auto, participation, backupChain: chain, backupLoading: loading,
-    backupLoadError: loadError, selectedStamps, busy: { autoCheckin: busyAuto, backup: busyBackup },
+  // FIX-12b：按产品构造判别联合的合法一支（productId 与载荷键同名同值），不再由页面拼装。
+  const snapshot: SettingsSnapshotOf<"workbuddy"> = {
+    productId: "workbuddy",
+    workbuddy: {
+      autoCheckin: auto, participation, backupChain: chain, backupLoading: loading,
+      backupLoadError: loadError, selectedStamps, busy: { autoCheckin: busyAuto, backup: busyBackup },
+    },
   };
   return {
-    trae: null, workbuddy, actions, location: null, confirm, busyIds: [],
+    snapshot, actions, location: null, confirm, busyIds: [],
     restore: restoreStamp === null ? null : {
       stamp: restoreStamp, busy: busyBackup,
       onCancel: () => { if (!busyBackup) setRestoreStamp(null); },

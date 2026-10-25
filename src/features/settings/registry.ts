@@ -2,14 +2,14 @@
  * 设置页 builder 登记表（P4f-2 / P4f-3，FIX-12 第一步）：产品 id → builder 的查表分发，零 if/else 产品链。
  * 未登记产品 fail-closed 到空视图（无签到区、无备份区、不套用任一产品的分区语义）。
  *
- * FIX-12（Standards M-6）本步只改**类型与登记表**，不动 SettingsPage 调用（下一票再切）：
- * ① `SettingsSnapshot` 收敛为判别联合（判别字段 `productId` + 同名载荷键，与 accounts 的
- *    `AccountsSnapshot` 同构），并由 `SettingsSnapshotOf<P>` 给出按产品的收窄视图；
+ * FIX-12（Standards M-6）：① `SettingsSnapshot` 收敛为判别联合（判别字段 `productId` + 同名载荷键，
+ * 与 accounts 的 `AccountsSnapshot` 同构），并由 `SettingsSnapshotOf<P>` 给出按产品的收窄视图；
  * ② 原 `SettingsPage.READ_GATES` 这份页面自持产品表迁入本文件（`SETTINGS_READ_GATES` +
- *    `settingsReadGateFor`），产品事实此后只在本文件登记；
- * ③ 删掉 `payloadOf<T>(snapshot, key)` 的字符串键 + 双强转：TS 无法在「按键查表」时保持
- *    「键 ↔ 载荷」相关性，故分发处按判别字段穷举收窄一次，载荷直接 `snapshot.trae` /
- *    `snapshot.workbuddy` 读取——写错载荷键由编译器报错，不再靠断言绕过类型契约。
+ * `settingsReadGateFor`），产品事实此后只在本文件登记；③ 删掉 `payloadOf<T>(snapshot, key)` 的
+ * 字符串键 + 双强转：TS 无法在「按键查表」时保持「键 ↔ 载荷」相关性，故分发处按判别字段穷举收窄
+ * 一次，载荷直接 `snapshot.trae` / `snapshot.workbuddy` 读取——写错载荷键由编译器报错。
+ * FIX-12b 收口：SettingsPage 已改用 `settingsReadGateFor` + `settingsViewFor`，两 hook 各返回合法的
+ * 一支快照；未登记产品由页面直接渲染 `EMPTY_SETTINGS_VIEW`，页面自持产品表与伪造快照均已删除。
  * 新增产品只在 `SettingsSnapshot` 联合加一支 + 在 `BUILDERS`/`SETTINGS_READ_GATES` 各加一行。
  */
 import { SETTINGS_TEXTS, type SettingsView } from "./config";
@@ -66,8 +66,8 @@ const BUILDERS: { readonly [P in SettingsProductId]: (snapshot: SettingsSnapshot
 
 /**
  * fail-closed 空视图：只有页头契约，无签到/备份分区、无动作；文案不冒充任一产品。
- * 导出给调用点用：产品未登记时页面直接渲染它，**不必伪造一份 `{ productId } as unknown as
- * SettingsSnapshot`**（FIX-12 下一步切 SettingsPage 时删掉那处强转）。
+ * 导出给调用点用：产品未登记时页面直接渲染它，**不必伪造一份非法快照强转成 SettingsSnapshot**
+ * （FIX-12 第一步预留的出口，FIX-12b 已把 SettingsPage 的伪造点删掉）。
  */
 export const EMPTY_SETTINGS_VIEW: SettingsView = {
   productId: "",

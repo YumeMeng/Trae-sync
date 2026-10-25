@@ -89,8 +89,15 @@ describe("SettingsSnapshot 判别联合（FIX-12 第一步）", () => {
   });
 
   // 契约：未登记产品 fail-closed——不抛错、返回空视图、空视图不冒充任一产品。
+  // FIX-12b：页面不再伪造快照（未登记产品直接取 EMPTY_SETTINGS_VIEW），但 registry 的 default 分支
+  // 仍要兜住「类型外产品」的旧调用点，故此处用 @ts-expect-error 在类型层构造非法快照——
+  // 若哪天联合退化成宽类型，本断言会因「无错误可期」而自身报错，测试与 typecheck 双重拦截。
   it("未知产品 fail-closed 到空视图且不抛错", () => {
-    const unknown = { productId: "future_product", trae: traeSnapshot() } as unknown as SettingsSnapshot;
+    const unknown: SettingsSnapshot = {
+      // @ts-expect-error future_product 不在判别字段取值集合内（类型层不可构造，仅运行期兜底）
+      productId: "future_product",
+      trae: traeSnapshot(),
+    };
     expect(() => settingsViewFor(unknown)).not.toThrow();
     expect(settingsViewFor(unknown)).toEqual(EMPTY_SETTINGS_VIEW);
     expect(EMPTY_SETTINGS_VIEW).toEqual({

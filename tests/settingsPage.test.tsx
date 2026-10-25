@@ -34,6 +34,50 @@ describe("设置页装配（P4f-5）", () => {
     installFakeInvoke();
   });
 
+  /**
+   * FIX-12b（M-6 收口）两例：页面改用 registry 的 settingsReadGateFor + settingsViewFor，
+   * 未登记产品直接渲染 EMPTY_SETTINGS_VIEW（不再伪造「只有 productId、没有载荷」的非法快照）。
+   * 守的是**用户可见行为**：未登记产品只出页头 + 一句「暂不支持」占位，且一条 IPC 都不发
+   * （既不猜产品能力，也不去读任一产品的数据面）。
+   */
+  it("未登记产品：只渲染「暂不支持」占位，不套用任一产品分区、零 IPC（FIX-12b）", async () => {
+    render(<SettingsPage active={true} productId="future_product" />);
+
+    // 占位锚点 + 中性文案（不冒充「读取失败」，也不借任一产品名）。
+    expect(await screen.findByTestId("settings-unsupported-product")).toHaveTextContent("该产品暂不支持设置项。");
+    // 页头契约照旧（region + h1[data-page-title]）。
+    expect(screen.getByRole("region", { name: "设置" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("data-page-title", "settings");
+    // 两产品的分区一个都不渲染（未登记产品拿不到任一产品能力）。
+    expect(screen.queryByTestId("auto-checkin-settings")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("master-backup-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("workbuddy-auto-checkin-settings")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("workbuddy-backup-section")).not.toBeInTheDocument();
+    // 读取门两路全关：连 active=true 也不发任何 IPC。
+    expect(mockCoreInvoke).not.toHaveBeenCalled();
+  });
+
+  // 两个已登记产品照常渲染各自分区，且不出现「暂不支持」占位（切页面不得把正常产品打成占位）。
+  it("两个已登记产品各自渲染真实分区，不出现「暂不支持」占位（FIX-12b）", async () => {
+    mockRoute("get_master_backup_chain", () => ({ backups: [], backup_dir: "D:\\bak", keep_policy: 5 }));
+    mockRoute("get_auto_checkin_settings", () => ({ enabled: false, daily_time_hhmm: "09:00", ledger: null }));
+    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
+    mockRoute("get_workbuddy_auto_checkin_status", () => ({ enabled: false, daily_time_hhmm: "09:30", ledger: null }));
+    mockRoute("list_workbuddy_checkin_accounts", () => []);
+    mockRoute("list_workbuddy_backups", () => ({ backup_dir: "C:\\bak", backups: [] }));
+
+    const trae = render(<SettingsPage active={true} productId="trae_cn" />);
+    expect(await screen.findByTestId("auto-checkin-settings")).toBeInTheDocument();
+    expect(await screen.findByTestId("master-backup-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-unsupported-product")).not.toBeInTheDocument();
+    trae.unmount();
+
+    render(<SettingsPage active={true} productId="workbuddy" />);
+    expect(await screen.findByTestId("workbuddy-auto-checkin-settings")).toBeInTheDocument();
+    expect(await screen.findByTestId("workbuddy-backup-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-unsupported-product")).not.toBeInTheDocument();
+  });
+
   it("WB 读取门禁：页面不可见零 IPC，可见后才读签到与备份链（K-11）", async () => {
     installWbRoutes();
     const { rerender } = render(<SettingsPage active={false} productId="workbuddy" />);

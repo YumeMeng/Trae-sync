@@ -5,7 +5,7 @@ import {
   readAutoCheckinStatus, readBackupRetention, readMasterBackupChain,
 } from "../../../platform/settings";
 import { notify } from "../../../platform/notify";
-import type { TraeSettingsSnapshot } from "../traeSettings";
+import type { SettingsSnapshotOf } from "../registry";
 import { useSlot, type SettingsPageData } from "./useSettings";
 import {
   changeTraeLocation, createTraeBackup, restoreTraeBackup, saveTraeAuto, saveTraeRetention,
@@ -111,12 +111,16 @@ export function useTraeSettings(active: boolean): SettingsPageData {
     ...(busyCreate ? ["master-backup-create"] : []),
     ...(busyRetention ? ["backup-retention-enabled-select"] : []),
   ];
-  const trae: TraeSettingsSnapshot = {
-    autoCheckin: auto, backupChain: chain, retention, includeCredentials,
-    busy: { autoCheckin: busyAuto, backupCreate: busyCreate, location: location?.busy === true, restore: busyRestore },
+  // FIX-12b：按产品构造判别联合的合法一支（productId 与载荷键同名同值），不再由页面拼装。
+  const snapshot: SettingsSnapshotOf<"trae_cn"> = {
+    productId: "trae_cn",
+    trae: {
+      autoCheckin: auto, backupChain: chain, retention, includeCredentials,
+      busy: { autoCheckin: busyAuto, backupCreate: busyCreate, location: location?.busy === true, restore: busyRestore },
+    },
   };
   return {
-    trae, workbuddy: null, actions, location, confirm: null, busyIds,
+    snapshot, actions, location, confirm: null, busyIds,
     restore: restoreStamp === null ? null : {
       stamp: restoreStamp, busy: busyRestore,
       onCancel: () => { if (!busyRestore) setRestoreStamp(null); },

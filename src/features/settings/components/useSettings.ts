@@ -1,13 +1,16 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
-import type { TraeSettingsSnapshot } from "../traeSettings";
-import type { WorkBuddySettingsSnapshot } from "../workbuddySettings";
+import type { SettingsSnapshot } from "../registry";
 import type { ConfirmDialogState, LocationDialogState, RestoreDialogState, SettingsActions, SettingsReadOutcome } from "./settingsTypes";
 
 /**
- * 设置页读取槽与页面数据形状（P4f-5 共用件）：两个产品 hook（useTraeSettings / useWorkBuddySettings）
- * 产出同一个 SettingsPageData，页面据此零产品判断地装配。读取槽取旧 TraeSettingsVariant L65-112 的
- * 代次 + 可见性守卫：晚到的旧快照不覆盖新值，页面失活不发 IPC。
+ * 设置页读取槽与页面数据形状（P4f-5 共用件，FIX-12b 收口）：两个产品 hook
+ * （useTraeSettings / useWorkBuddySettings）各返回同一个 SettingsPageData，其中 snapshot 是 registry
+ * 判别联合的**合法一支**（trae_cn↔trae、workbuddy↔workbuddy）——页面不再按「哪路有数据」拼装快照，
+ * 也不再伪造「只有 productId、没有载荷」的非法快照。
+ *
+ * 未登记产品不产出数据面：读取门两路全关，页面取 null 并直接渲染 EMPTY_SETTINGS_VIEW（不伪造快照）。
+ * 读取槽取旧 TraeSettingsVariant L65-112 的代次 + 可见性守卫：晚到的旧快照不覆盖新值，页面失活不发 IPC。
  *
  * FIX-7（Standards M-9 核心）：读取失败**保留上次读到的数据**（一次瞬时 IPC 失败不得把设置区清空），
  * 原因经 outcome 返回值交回调用方，由各产品 hook 用 notify.error 如实上屏——失败不再静默。
@@ -33,8 +36,8 @@ export function useSlot<T>(active: boolean) {
 
 /** 页面可渲染的设置数据（两产品同形：快照 + 动作 + 弹层状态 + 忙碌动作 id）。 */
 export interface SettingsPageData {
-  readonly trae: TraeSettingsSnapshot | null;
-  readonly workbuddy: WorkBuddySettingsSnapshot | null;
+  /** 产品快照：各 hook 按自己的产品构造合法一支（判别字段与载荷同名同值）。 */
+  readonly snapshot: SettingsSnapshot;
   readonly actions: SettingsActions;
   readonly location: LocationDialogState | null;
   readonly restore: RestoreDialogState | null;
