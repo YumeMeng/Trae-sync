@@ -92,7 +92,8 @@ export interface EnvironmentView {
 
 /** 环境页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
 export interface EnvironmentCapabilities {
-  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false。仅契约，生产未消费
+   *  （「暂不支持」占位由 registry 的 EMPTY_ENVIRONMENT_VIEW 落地，不读本开关）。 */
   readonly supported: boolean;
   readonly instanceControl: boolean; // A 启停（启动/聚焦/关闭）：仅 TRAE（WB 只读状态卡，P19 决策 10）
   readonly liveStats: "five-second-poll" | "manual-only" | "none"; // B 运行态轮询：TRAE 5 秒 / WB 仅手动刷新（none = 未登记）
@@ -100,39 +101,29 @@ export interface EnvironmentCapabilities {
   readonly environmentLifecycle: boolean; // A 创建/改名/删除（含删除规模预览）：仅 TRAE
   readonly login: "environment-login" | "accounts-page-only" | "none"; // A 环境内登录账号：仅 TRAE（none = 未登记）
   readonly loginHealth: "self-check" | "deep-health" | "none"; // B 登录健康口径：TRAE 自检四项 / WB deep health（none = 未登记）
-  readonly contentCheckup: "stale-empty-orphan" | "library-five-item" | "none"; // B 库内容体检：口径不同不可共用（none = 未登记）
   readonly incorporate: "single-transaction" | "cwd-merge" | "none"; // B 收编：TRAE 单事务 / WB cwd 归并（none = 未登记）
   readonly cleanup: boolean; // A 空项目清理（全库口径）：仅 TRAE
   readonly accountCapture: "environment-page" | "accounts-page" | "none"; // B 账号捕获入口位置（none = 未登记）
-  readonly secondaryCheckup: boolean; // A 副环境逐库体检区块：仅 TRAE
-  readonly plugins: "library-tab" | "absent" | "none"; // A 插件管理：TRAE 库详情 tab / WB 无插件体系（none = 未登记）
-  readonly backup: "settings-page" | "none"; // C 备份链均在设置页（滚动单份），本票不碰、不搬（none = 未登记）
-  readonly relaunchOutcome: "receipt-reported" | "absent" | "none"; // A 收编/清理回执的重启结果：仅 TRAE（none = 未登记）
-  readonly pageRegion: "environment" | "none"; // C 页头/region 契约（「环境」+ data-page-title="environment"；none = 未登记）
-  readonly capabilityState: "collapsed-ready" | "none"; // C 三态塌缩后恒 ready（sectionStateOf 语义不复活）
 }
 export const ENV_CAPABILITIES: Record<string, EnvironmentCapabilities> = {
   trae_cn: {
     supported: true,
     instanceControl: true, liveStats: "five-second-poll", multiInstance: "full-lifecycle", environmentLifecycle: true,
-    login: "environment-login", loginHealth: "self-check", contentCheckup: "stale-empty-orphan", cleanup: true,
-    incorporate: "single-transaction", accountCapture: "environment-page", secondaryCheckup: true, plugins: "library-tab",
-    backup: "settings-page", relaunchOutcome: "receipt-reported", pageRegion: "environment", capabilityState: "collapsed-ready",
+    login: "environment-login", loginHealth: "self-check", cleanup: true,
+    incorporate: "single-transaction", accountCapture: "environment-page",
   },
   workbuddy: {
     supported: true,
     instanceControl: false, liveStats: "manual-only", multiInstance: "pending", environmentLifecycle: false,
-    login: "accounts-page-only", loginHealth: "deep-health", contentCheckup: "library-five-item", cleanup: false,
-    incorporate: "cwd-merge", accountCapture: "accounts-page", secondaryCheckup: false, plugins: "absent",
-    backup: "settings-page", relaunchOutcome: "absent", pageRegion: "environment", capabilityState: "collapsed-ready",
+    login: "accounts-page-only", loginHealth: "deep-health", cleanup: false,
+    incorporate: "cwd-merge", accountCapture: "accounts-page",
   },
 };
 /** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
 export const UNSUPPORTED_ENV_CAPABILITIES: EnvironmentCapabilities = {
   supported: false, instanceControl: false, liveStats: "none", multiInstance: "none", environmentLifecycle: false,
-  login: "none", loginHealth: "none", contentCheckup: "none", incorporate: "none", cleanup: false,
-  accountCapture: "none", secondaryCheckup: false, plugins: "none", backup: "none", relaunchOutcome: "none",
-  pageRegion: "none", capabilityState: "none",
+  login: "none", loginHealth: "none", incorporate: "none", cleanup: false,
+  accountCapture: "none",
 };
 /** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export function envCapabilitiesFor(productId: string): EnvironmentCapabilities {

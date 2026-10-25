@@ -70,56 +70,51 @@ export interface SettingsTexts { readonly notificationPrefix: string; readonly f
 
 // ===== 能力表（照 P4f-design §2 八项差异；A=缺失、B=表现不同、C=一致） =====
 
-/** 备份七项能力分化（删除/保链/保留/位置/凭据/附属件/回执）——不统一成通用开关（§4 风险点 1–3）。 */
+/** 备份能力分化——只保留真实被读取的五项（FIX-14 / M-8 收敛：attachments、receipt 零消费已删除）。 */
 export interface BackupCapabilities {
   readonly deletion: boolean; // A 链上多选删除：仅 WB（TRAE delete_master_backups 前端零引用）
   readonly safetyChain: "restore-safety-backup" | "none"; // A 恢复前自动保链：仅 WB（safety_backup_stamp 必上屏）
   readonly retention: boolean; // A 保留开关（滚动单份）：仅 TRAE（WB 滚动在 create 内，回执 rolled_over）
   readonly location: boolean; // A 更改备份位置（迁移勾选）：仅 TRAE（WB 固定 storage_root/workbuddy-backups）
   readonly credentials: "toggle-default-off" | "always-included"; // B 凭据：TRAE 可选默认不勾 / WB 固定含（P19 决策 1）
-  readonly attachments: "wal-badge" | "file-count"; // B 链行明细：TRAE 附属件徽章 / WB 文件数与压缩体积
-  readonly receipt: "checkup-relaunch" | "rolled-over-safety"; // B 回执：TRAE 体检+重启 / WB 滚动份数+回退点
 }
 /** 设置页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
+/**
+ * 设置页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。
+ *
+ * FIX-14（Standards M-8）收敛：删掉零消费的 accountParticipation / environmentSection / pluginsEntry /
+ * aboutEntry / readGate / pageRegion 六行（差异事实已由 builder 与页面契约落地，声明不再冒充架构）；
+ * 读取门禁的事实来源是 registry 的 settingsReadGateFor（FIX-12），不是本表。
+ */
 export interface SettingsCapabilities {
-  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false。仅契约，生产未消费
+   *  （「暂不支持」占位由 registry 的 EMPTY_SETTINGS_VIEW 落地，不读本开关）。 */
   readonly supported: boolean;
-  readonly accountParticipation: "accounts-detail-only" | "settings-and-detail" | "none"; // B 逐账号参与开关位置（WB 多设置页清单；none = 未登记）
   readonly participateAll: boolean; // A 批量「全部参与（N）」入口：仅 WB
-  readonly autoCheckin: "inline" | "shared-card-with-participation" | "none"; // B 调度语义一致，WB 多参与清单（none = 未登记）
-  readonly environmentSection: false; // C 两侧 absent（数据根/客户端启停归环境页）
+  /** B 调度语义（inline / shared-card-with-participation）。仅契约，生产未消费
+   *  （分区形态由 traeSettings / workbuddySettings 各自 builder 落地）。 */
+  readonly autoCheckin: "inline" | "shared-card-with-participation" | "none";
   readonly backup: BackupCapabilities;
-  readonly pluginsEntry: "library-tab" | "absent" | "none"; // C 两侧 absent（插件工作台在库页；WB 无插件体系；none = 未登记）
-  readonly aboutEntry: false; // C 两侧 absent（版本仅见环境页 WB 客户端卡与包 version）
-  // B 读取门禁：P4f-5 合并页统一取 TRAE 口径（active 门禁 + 逐路代次守卫）。旧 WB 是「挂载即读」，
-  // 本票有意改为可见才读（减少后台 IPC），行为变更记 docs/architecture/KNOWN-ISSUES.md K-11。
-  readonly readGate: "active-gated-version-guarded" | "none";
-  readonly pageRegion: "settings" | "none"; // C 页头契约（role=region aria-label="设置" + h1[data-page-title=settings]；none = 未登记）
 }
 export const SETTINGS_CAPABILITIES: Record<string, SettingsCapabilities> = {
   trae_cn: {
     supported: true,
-    accountParticipation: "accounts-detail-only", participateAll: false, autoCheckin: "inline", environmentSection: false,
+    participateAll: false, autoCheckin: "inline",
     backup: { deletion: false, safetyChain: "none", retention: true, location: true,
-      credentials: "toggle-default-off", attachments: "wal-badge", receipt: "checkup-relaunch" },
-    pluginsEntry: "library-tab", aboutEntry: false, readGate: "active-gated-version-guarded", pageRegion: "settings",
+      credentials: "toggle-default-off" },
   },
   workbuddy: {
     supported: true,
-    accountParticipation: "settings-and-detail", participateAll: true, autoCheckin: "shared-card-with-participation",
-    environmentSection: false,
+    participateAll: true, autoCheckin: "shared-card-with-participation",
     backup: { deletion: true, safetyChain: "restore-safety-backup", retention: false, location: false,
-      credentials: "always-included", attachments: "file-count", receipt: "rolled-over-safety" },
-    pluginsEntry: "absent", aboutEntry: false, readGate: "active-gated-version-guarded", pageRegion: "settings",
+      credentials: "always-included" },
   },
 };
 /** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
 export const UNSUPPORTED_SETTINGS_CAPABILITIES: SettingsCapabilities = {
-  supported: false, accountParticipation: "none", participateAll: false, autoCheckin: "none",
-  environmentSection: false,
+  supported: false, participateAll: false, autoCheckin: "none",
   backup: { deletion: false, safetyChain: "none", retention: false, location: false,
-    credentials: "always-included", attachments: "file-count", receipt: "rolled-over-safety" },
-  pluginsEntry: "none", aboutEntry: false, readGate: "none", pageRegion: "none",
+    credentials: "always-included" },
 };
 /** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export const settingsCapabilitiesFor = (productId: string): SettingsCapabilities =>

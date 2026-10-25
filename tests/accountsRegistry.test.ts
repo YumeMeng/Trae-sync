@@ -91,11 +91,11 @@ describe("accountCapabilitiesFor 能力表", () => {
     expect(accountCapabilitiesFor("trae_cn")).toBe(ACCOUNT_CAPABILITIES.trae_cn);
     expect(accountCapabilitiesFor("trae_cn")).toMatchObject({
       badgeSlots: 2, mobileBackfill: true, devices: true, resetDevice: true, attentionFilter: true,
-      credentialRefresh: "batch-with-confirm", switchTransaction: "master-five-step", deleteScope: "archive-credential-credits",
+      credentialRefresh: "batch-with-confirm", loginBrowser: "isolated-or-system",
     });
     expect(accountCapabilitiesFor("workbuddy")).toMatchObject({
       badgeSlots: 1, mobileBackfill: false, archiveTag: true, devices: false, toolSelection: false,
-      credentialRefresh: "pool-renew", switchTransaction: "preview-confirm-coldstart", deleteScope: "pool-record-profile",
+      credentialRefresh: "pool-renew", loginBrowser: "system-only",
     });
   });
 
@@ -103,10 +103,10 @@ describe("accountCapabilitiesFor 能力表", () => {
   it("未知产品拿到空能力档（不获得 TRAE/WB 能力）", () => {
     expect(accountCapabilitiesFor("future_product")).toBe(UNSUPPORTED_ACCOUNT_CAPABILITIES);
     expect(accountCapabilitiesFor("future_product")).toMatchObject({
-      supported: false, badgeSlots: 0, creditsColumn: false, creditsKind: "none",
+      supported: false, badgeSlots: 0, creditsColumn: false,
       mobileBackfill: false, archiveTag: false, attentionFilter: false,
       toolSelection: false, devices: false, resetDevice: false, inlineCheckin: false,
-      switchTransaction: "none", credentialRefresh: "none", capture: false, loginBrowser: "none",
+      credentialRefresh: "none", loginBrowser: "none",
     });
     // 关键断言：不得与任一已登记产品的能力档同源（旧行为是回退 WB 那一份）。
     expect(accountCapabilitiesFor("future_product")).not.toBe(ACCOUNT_CAPABILITIES.trae_cn);

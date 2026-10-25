@@ -152,49 +152,43 @@ export interface LibraryView {
 }
 // ===== 能力表（照 P4e-design §2 的 18 行 A/B/C；A=缺失、B=表现不同、C=一致） =====
 
-/** 库页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
+/**
+ * 库页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。
+ *
+ * FIX-14（Standards M-8）收敛：只保留 builder/页面真实读取的字段。原 §2-1/3/4-5/8/9/10/13/14/15/17/18
+ * 各行（sessionGrouping / selectionMode / viewer / projectMerge / cwdMerge / accountFilter / stats /
+ * libraryInfoTab / writeDoubleGate / readOnlyLibrary / relaunchOutcome / backupChain）零消费已删除；
+ * 差异事实仍以 builder 实现与 P4e-design §2 为准，不再以声明冒充架构。
+ */
 export interface LibraryCapabilities {
-  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false。仅契约，生产未消费
+   *  （「暂不支持」占位由 registry 的 EMPTY_LIBRARY_VIEW 落地，不读本开关）。 */
   readonly supported: boolean;
-  readonly sessionGrouping: "project-tree" | "cwd-groups" | "none"; // B §2-1 左栏分组：项目树 / cwd 转义目录逐组（none = 未登记）
   readonly projectSearch: boolean; // A §2-2 标题搜索（命中项目自动展开）
-  readonly selectionMode: "g22-linked" | "per-session" | "none"; // B §2-3 选择模式：项目↔会话联动 / 逐会话复选（none = 未登记）
-  readonly viewer: "relay-paged" | "inline-timeline" | "none"; // B §2-4/5 查看器（消息 DTO 不同，渲染不可共用；none = 未登记）
-  readonly deleteMode: "hard-with-backup" | "soft-plus-purge" | "none"; // B §2-6 删除语义：真删 / 软删 + 彻底删（none = 未登记）
+  /** B §2-6 删除语义：真删 / 软删 + 彻底删。仅契约，生产未消费（删除两路各由 builder + 确认层落地）。 */
+  readonly deleteMode: "hard-with-backup" | "soft-plus-purge" | "none";
   readonly softDeleteSeparate: boolean; // B §2-6 决策 7：软删与彻底删分开确认，不合并成一个确认层
   readonly archive: "draft-apply" | "absent" | "none"; // A §2-7 归档（草稿持久化 + 关实例→单事务→重启；none = 未登记）
-  readonly projectMerge: "master-remap" | "absent" | "none"; // B §2-8 项目归并（TRAE：会话改挂 + CN 跨账号；none = 未登记）
-  readonly cwdMerge: "canonical-variants" | "absent" | "none"; // B §2-8 cwd 归并（WB 专属，不可与项目归并互换；none = 未登记）
-  readonly accountFilter: boolean; // A §2-9 账号过滤（WB 删除归属锚；TRAE 无下拉）
-  readonly stats: "four-state" | "library-five" | "none"; // B §2-10 统计口径（四态 + 计数 / WB 五项；none = 未登记）
   readonly checkupItems: number; // A §2-11 库体检项数（TRAE 0 / WB 5）
   readonly pluginTab: "workbench" | "absent" | "none"; // A §2-12 插件 tab（已装/市场 + 跨账号卸载；none = 未登记）
-  readonly libraryInfoTab: "info-and-backup" | "absent" | "none"; // A §2-13 库信息 tab（含备份对比；none = 未登记）
-  readonly writeDoubleGate: "capability-and-ready" | "command-real-mode" | "none"; // B §2-14 写能力门禁（none = 未登记）
-  readonly readOnlyLibrary: "readonly-root" | "cloud-rows" | "none"; // B §2-15 只读边界（CN 整页 / cloud 行；none = 未登记）
   readonly pageRegion: "master-library" | "none"; // B §2-16 页头/region 契约（data-page-title="master-library"；none = 未登记）
-  readonly relaunchOutcome: "relaunch-outcome" | "write-tail" | "none"; // B §2-17 进程纪律回执（relaunch_outcome / tail.restarted；none = 未登记）
-  readonly backupChain: "latest-only" | "absent" | "none"; // A §2-18 备份链（库页只读最新一份，管理归设置页；none = 未登记）
 }
 export const LIBRARY_CAPABILITIES: Record<string, LibraryCapabilities> = {
   trae_cn: {
     supported: true,
-    sessionGrouping: "project-tree", projectSearch: true, selectionMode: "g22-linked", viewer: "relay-paged", deleteMode: "hard-with-backup", softDeleteSeparate: false, archive: "draft-apply", projectMerge: "master-remap",
-    cwdMerge: "absent", accountFilter: false, stats: "four-state", checkupItems: 0, pluginTab: "workbench", libraryInfoTab: "info-and-backup", writeDoubleGate: "capability-and-ready", readOnlyLibrary: "readonly-root",
-    pageRegion: "master-library", relaunchOutcome: "relaunch-outcome", backupChain: "latest-only",
+    projectSearch: true, deleteMode: "hard-with-backup", softDeleteSeparate: false, archive: "draft-apply",
+    checkupItems: 0, pluginTab: "workbench", pageRegion: "master-library",
   },
   workbuddy: {
     supported: true,
-    sessionGrouping: "cwd-groups", projectSearch: false, selectionMode: "per-session", viewer: "inline-timeline", deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent", projectMerge: "absent",
-    cwdMerge: "canonical-variants", accountFilter: true, stats: "library-five", checkupItems: 5, pluginTab: "absent", libraryInfoTab: "absent", writeDoubleGate: "command-real-mode", readOnlyLibrary: "cloud-rows", pageRegion: "master-library", relaunchOutcome: "write-tail", backupChain: "absent",
+    projectSearch: false, deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent",
+    checkupItems: 5, pluginTab: "absent", pageRegion: "master-library",
   },
 };
 /** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
 export const UNSUPPORTED_LIBRARY_CAPABILITIES: LibraryCapabilities = {
-  supported: false, sessionGrouping: "none", projectSearch: false, selectionMode: "none", viewer: "none",
-  deleteMode: "none", softDeleteSeparate: false, archive: "none", projectMerge: "none", cwdMerge: "none",
-  accountFilter: false, stats: "none", checkupItems: 0, pluginTab: "none", libraryInfoTab: "none",
-  writeDoubleGate: "none", readOnlyLibrary: "none", pageRegion: "none", relaunchOutcome: "none", backupChain: "none",
+  supported: false, projectSearch: false, deleteMode: "none", softDeleteSeparate: false, archive: "none",
+  checkupItems: 0, pluginTab: "none", pageRegion: "none",
 };
 /** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export function libraryCapabilitiesFor(productId: string): LibraryCapabilities {
