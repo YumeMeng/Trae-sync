@@ -1,10 +1,11 @@
 // 登记表契约（P4c-8a）：productId → builder 查表分发；未登记产品 fail-closed 到空视图；
 // 能力表是页面与 builder 的唯一产品差异入口，未知产品回退最保守一档。
+// FIX-15b：`payloadOf` 双强转删除后，分发按判别字段穷举收窄——跨支载荷在类型层即被拒（@ts-expect-error 断言）。
 import { describe, expect, it } from "vitest";
 import type { CheckinOverviewEntryDto } from "../src/types/account_switch";
 import type { WorkBuddyAccountEntryDto } from "../src/types/product";
 import { ACCOUNT_CAPABILITIES, UNSUPPORTED_ACCOUNT_CAPABILITIES, accountCapabilitiesFor } from "../src/features/accounts/config";
-import { accountsViewFor, type AccountsSnapshot } from "../src/features/accounts/registry";
+import { EMPTY_ACCOUNTS_VIEW, accountsViewFor, type AccountsSnapshot } from "../src/features/accounts/registry";
 import type { TraeAccountsSnapshot } from "../src/features/accounts/traeAccounts";
 import type { WorkBuddyAccountsSnapshot } from "../src/features/accounts/workbuddyAccounts";
 
@@ -72,10 +73,25 @@ describe("accountsViewFor 产品登记表", () => {
     expect(view.filters?.sortOptions.map((option) => option.key)).toEqual(["added", "name"]); // checkinSort=false
   });
 
+  // 契约（FIX-15b / 类型层）：判别字段与载荷键必须同名同值——trae_cn 支带 workbuddy 载荷在编译期即被拒。
+  // 旧 payloadOf(snapshot, key) 用字符串键 + 双强转绕过这条约束；改为 switch 穷举收窄后写错载荷键 tsc 直接报错。
+  it("跨支载荷在类型层被拒（判别字段与载荷键绑定）", () => {
+    const mislabeled = { productId: "trae_cn", workbuddy: wbSnapshot() } as const;
+    // @ts-expect-error trae_cn 支只认 trae 载荷，不认 workbuddy
+    const rejected: AccountsSnapshot = mislabeled;
+    expect(rejected.productId).toBe("trae_cn");
+  });
+
   // 契约：未登记产品 fail-closed——空视图、不抛错、空态文案不冒充任一产品，并标记 unsupportedProduct。
+  // 快照在类型层不可构造（判别字段不在取值集合内），故用 @ts-expect-error 造非法快照，只验运行期兜底。
   it("未知产品返回空视图且不抛错", () => {
-    const unknown = { productId: "future_product", trae: traeSnapshot() } as unknown as AccountsSnapshot;
+    const unknown: AccountsSnapshot = {
+      // @ts-expect-error future_product 不在判别字段取值集合内（类型层不可构造，仅运行期兜底）
+      productId: "future_product",
+      trae: traeSnapshot(),
+    };
     expect(() => accountsViewFor(unknown)).not.toThrow();
+    expect(accountsViewFor(unknown)).toEqual(EMPTY_ACCOUNTS_VIEW);
     expect(accountsViewFor(unknown)).toEqual({
       header: { title: "账号", badges: [], actions: [] },
       stats: null, filters: null, rows: [], totalCount: 0, listActions: [], detail: [],

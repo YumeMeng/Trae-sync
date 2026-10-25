@@ -24,6 +24,8 @@ import type { CheckinSnapshot } from "../src/platform/checkin";
 import type { WorkspaceStateDto } from "../src/types/workspace";
 
 const UNKNOWN = "future_product";
+/** 未登记产品的非法快照（判别字段不在联合取值集合内，类型层不可构造）：只用于验证运行期 fail-closed。 */
+const illegalSnapshotOf = <T,>(productId: string): T => ({ productId } as never);
 
 /** 未登记产品仍可能带一份「像某产品」的快照（后端新增产品 / 旧调用点强转）：此处故意给 TRAE 形态载荷。 */
 const traeOverviewSnapshot: OverviewSnapshot = {
@@ -121,10 +123,12 @@ describe("FIX-13 未登记产品 fail-closed（六处各一例）", () => {
 
 describe("FIX-13 六处视图登记表：未登记产品出占位视图（unsupportedProduct）", () => {
   it("accounts/environment/library/settings 的空视图都带 unsupportedProduct 标记", () => {
-    const accounts = accountsViewFor({ productId: UNKNOWN } as unknown as AccountsSnapshot);
-    const environment = environmentViewFor({ productId: UNKNOWN } as unknown as EnvironmentSnapshot);
-    const library = libraryViewFor({ productId: UNKNOWN } as unknown as LibrarySnapshot);
-    const settings = settingsViewFor({ productId: UNKNOWN } as unknown as SettingsSnapshot);
+    // 未登记产品的快照在类型层不可构造（判别字段不在取值集合内），本组只验运行期兜底：
+    // 由非法快照构造器按 never 传入，不再用 `as unknown as` 双强转绕过联合约束（FIX-15b）。
+    const accounts = accountsViewFor(illegalSnapshotOf<AccountsSnapshot>(UNKNOWN));
+    const environment = environmentViewFor(illegalSnapshotOf<EnvironmentSnapshot>(UNKNOWN));
+    const library = libraryViewFor(illegalSnapshotOf<LibrarySnapshot>(UNKNOWN));
+    const settings = settingsViewFor(illegalSnapshotOf<SettingsSnapshot>(UNKNOWN));
     for (const view of [accounts, environment, library, settings]) {
       expect(view.unsupportedProduct).toBe(true);
     }
