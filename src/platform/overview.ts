@@ -38,10 +38,15 @@ export interface WorkBuddyOverviewSnapshot {
   readonly libraryStats: WorkBuddyLibraryStatsDto | null;
 }
 
-/** 总览快照（按产品数据面区分；kind 即产品数据域，不是产品分支判断）。 */
+/**
+ * 总览快照（按产品数据面区分；kind 即产品数据域，不是产品分支判断）。
+ * `unsupported` 是未登记产品的空快照（FIX-20 fail-closed）：不带任何数据面字段，
+ * 读取器连一条 IPC 都不发起，视图层据 productId 出「暂不支持」占位。
+ */
 export type OverviewSnapshot =
   | { readonly kind: "trae"; readonly trae: TraeOverviewSnapshot }
-  | { readonly kind: "workbuddy"; readonly workbuddy: WorkBuddyOverviewSnapshot };
+  | { readonly kind: "workbuddy"; readonly workbuddy: WorkBuddyOverviewSnapshot }
+  | { readonly kind: "unsupported" };
 
 /** 读取 TRAE 总览数据（三路并行；签到摘要按能力开关决定是否发起）。 */
 async function readTraeOverview(): Promise<OverviewSnapshot> {
@@ -76,16 +81,19 @@ async function readWorkBuddyOverview(): Promise<OverviewSnapshot> {
 
 /**
  * 产品 → 总览数据读取器（声明式登记；新增产品只加一行，页面一行不改）。
- * 未登记产品回退首个登记项（与槽位解析的 fail-soft 方向一致）。
+ * FIX-20：未登记产品不再回退首个登记项——回退等于替未知产品读 TRAE 数据面。
  */
 const OVERVIEW_READERS: Record<string, () => Promise<OverviewSnapshot>> = {
   trae_cn: readTraeOverview,
   workbuddy: readWorkBuddyOverview,
 };
 
-const DEFAULT_READER = OVERVIEW_READERS.trae_cn;
+/** 未登记产品的空快照（FIX-20 fail-closed）：无数据面、零 IPC，视图层据此出占位。 */
+const UNSUPPORTED_OVERVIEW: OverviewSnapshot = { kind: "unsupported" };
 
-/** 读取指定产品的总览快照（fail-soft：未登记产品按 TRAE 数据面读取）。 */
+/** 读取指定产品的总览快照（fail-closed：未登记产品返回空快照，不发起任何命令）。 */
 export function loadOverview(productId: string): Promise<OverviewSnapshot> {
-  return (OVERVIEW_READERS[productId] ?? DEFAULT_READER)();
+  // hasOwn 而非直接索引：产品协议值来自外部，避免命中原型链上的键（如 "constructor"）。
+  const reader = Object.hasOwn(OVERVIEW_READERS, productId) ? OVERVIEW_READERS[productId] : undefined;
+  return reader === undefined ? Promise.resolve(UNSUPPORTED_OVERVIEW) : reader();
 }

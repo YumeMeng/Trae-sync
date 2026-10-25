@@ -188,6 +188,8 @@ export interface CheckinViewInput {
 
 /** 快照 → 自动签到状态（页面首帧基线；无数据产品返回 null）。 */
 export function autoStatusOf(snapshot: CheckinSnapshot): CheckinAutoStatusView | null {
+  // FIX-20：未登记产品的空快照没有任何台账（读取器已 fail-closed，零 IPC）。
+  if (snapshot.kind === "unsupported") return null;
   if (snapshot.kind === "trae") {
     const auto = snapshot.trae.auto;
     return auto === null

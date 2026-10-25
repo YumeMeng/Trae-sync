@@ -60,10 +60,15 @@ export interface WorkBuddyCheckinSnapshot {
   readonly error: string | null;
 }
 
-/** 签到快照（kind = 数据域，不是布局分支）。 */
+/**
+ * 签到快照（kind = 数据域，不是布局分支）。
+ * `unsupported` 是未登记产品的空快照（FIX-20 fail-closed）：不带任何数据面字段，
+ * 读取器连一条 IPC 都不发起；视图层据 productId 出「暂不支持」占位。
+ */
 export type CheckinSnapshot =
   | { readonly kind: "trae"; readonly trae: TraeCheckinSnapshot }
-  | { readonly kind: "workbuddy"; readonly workbuddy: WorkBuddyCheckinSnapshot };
+  | { readonly kind: "workbuddy"; readonly workbuddy: WorkBuddyCheckinSnapshot }
+  | { readonly kind: "unsupported" };
 
 /** 读取 TRAE 签到数据：能力 → 真实总览 / 演示池；自动签到台账并行读取。 */
 async function readTraeCheckin(): Promise<CheckinSnapshot> {
@@ -121,11 +126,17 @@ const CHECKIN_READERS: Record<string, () => Promise<CheckinSnapshot>> = {
   workbuddy: readWorkBuddyCheckin,
 };
 
-const DEFAULT_READER = CHECKIN_READERS[CURRENT_PRODUCT_ID];
+/** 未登记产品的空快照（FIX-20 fail-closed）：无数据面、零 IPC，视图层据此出占位。 */
+const UNSUPPORTED_CHECKIN: CheckinSnapshot = { kind: "unsupported" };
 
-/** 读取指定产品的签到快照（未登记产品回退首个登记项，与总览同方向）。 */
+/**
+ * 读取指定产品的签到快照（fail-closed：未登记产品返回空快照，不发起任何命令）。
+ * 返回空快照而不是抛错：页面首读门控（snapshot === null = 读取中）靠 resolve
+ * 放行，抛错会让未登记产品永远停在「正在读取签到信息…」，占位反而出不来。
+ */
 export function loadCheckinSnapshot(productId: string): Promise<CheckinSnapshot> {
-  return (CHECKIN_READERS[productId] ?? DEFAULT_READER)();
+  const reader = readerOf(CHECKIN_READERS, productId);
+  return reader === undefined ? Promise.resolve(UNSUPPORTED_CHECKIN) : reader();
 }
 
 /** TRAE 批量签到（串行 status→claim→status，后端保证账号间错峰）。 */
@@ -168,14 +179,36 @@ const CHECKIN_RUNNERS: Record<string, (ids: readonly string[]) => Promise<Checki
   workbuddy: runWorkBuddyCheckin,
 };
 
-/** 执行一次签到批次（ids 顺序即执行顺序）。 */
+/**
+ * 执行一次签到批次（ids 顺序即执行顺序）。
+ * FIX-20 fail-closed：未登记产品直接拒绝，不借用任一产品的签到通道
+ * （旧行为会拿 TRAE 的 run_checkin 去签一个未知产品的账号）。
+ */
 export function runCheckin(productId: string, ids: readonly string[]): Promise<CheckinBatchOutcome> {
-  return (CHECKIN_RUNNERS[productId] ?? CHECKIN_RUNNERS[CURRENT_PRODUCT_ID])(ids);
+  const runner = readerOf(CHECKIN_RUNNERS, productId);
+  if (runner === undefined) return Promise.reject(new Error("checkin_unsupported_product"));
+  return runner(ids);
 }
 
-/** 取消未开始的签到任务（后端整体批次不可中断的产品为空操作）。 */
-export async function cancelCheckin(productId: string): Promise<void> {
-  if (productId === CURRENT_PRODUCT_ID) {
-    await invoke("cancel_checkin").catch(() => undefined);
-  }
+/** 产品 → 取消执行器（登记的产品才有取消通道；后端整体批次不可中断的产品不登记）。 */
+const CHECKIN_CANCELLERS: Record<string, () => Promise<void>> = {
+  [CURRENT_PRODUCT_ID]: () => invoke("cancel_checkin").then(() => undefined, () => undefined),
+};
+
+/**
+ * 取消未开始的签到任务（FIX-20 fail-closed：未登记产品无通道即空操作，零 IPC；
+ * WorkBuddy 后端整批不可中断，同样不登记）。
+ */
+export function cancelCheckin(productId: string): Promise<void> {
+  const cancel = readerOf(CHECKIN_CANCELLERS, productId);
+  return cancel === undefined ? Promise.resolve() : cancel();
+}
+
+/**
+ * 登记表取值（FIX-20）：未登记产品一律 undefined，不再回退任一产品的读取器。
+ * 用 Object.hasOwn 而非直接索引：产品协议值来自外部，避免命中原型链上的键
+ * （如 "constructor" / "toString"）而误判为已登记。
+ */
+function readerOf<T>(table: Record<string, T>, productId: string): T | undefined {
+  return Object.hasOwn(table, productId) ? table[productId] : undefined;
 }
