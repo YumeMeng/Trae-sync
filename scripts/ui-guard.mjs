@@ -3,7 +3,7 @@
 // UI 护栏（docs/architecture/UI-CHARTER.md §3 硬预算 + §4 禁止模式）
 // ============================================================================
 //
-// 八条规则（只读扫描，不改产品代码）：
+// 十条规则（只读扫描，不改产品代码）：
 //   1. 行数预算：src/app、src/features、src/ui 下单文件 > 300 行（后两者当前
 //      不存在时自然跳过）。
 //   2. 禁止产品分支：src/app、src/features 内出现 isWorkBuddy ? /
@@ -25,6 +25,16 @@
 //   8. feature 目录文件数（宪章 §3，FIX-10）：src/features/<name>/ 递归文件
 //      > 25 个。目录膨胀是「同一份 UI 在两个 feature 各写一遍」的兜底信号
 //      （宪章 §4.6 明说靠目录预算兜底）。
+//   9. ui 组件行数预算（宪章 §3 / Standards M-11，FIX-16）：src/ui/**/*.tsx
+//      单文件 > 80 行。ui/ 是 L1 纯展示层，「超过 80 行说明它承载了业务」——
+//      业务一旦渗进 ui/，两个 feature 就无法各自演进该组件。
+//  10. 单函数行数预算（宪章 §3 / Standards M-11，FIX-16）：src/features/**、
+//      src/ui/**、src/platform/** 的 .ts/.tsx 里单个函数（含箭头函数）> 60 行。
+//      **启发式**：用花括号配对求 function 声明 / 箭头函数体的跨度，跳过类型
+//      声明（泛型里的 => 是类型不是函数）与返回对象字面量的箭头。宪章 §3 明确
+//      「允许渲染函数例外」——因此「JSX 尾部占比 ≥ 50%」的函数降级为告警
+//      （打印但不计入退出码），其余（hook / 纯映射 / 适配器）照常判违规。
+//      实测依据见 .scratch/cmdr/FIX16-report.md。
 //
 // 基线机制（关键）：宪章规则今天已有一批存量债务，硬拦会让 CI 立刻全红。
 // 因此脚本把「当前所有违规」写进 .ui-guard-baseline.json，分两种口径：
@@ -53,6 +63,14 @@ const LINE_BUDGET = 300;
 const HOOK_LINE_BUDGET = 150;
 // 单个 feature 目录文件数预算（宪章 §3，FIX-10）。
 const FEATURE_FILE_BUDGET = 25;
+// ui 组件行数预算（宪章 §3 / Standards M-11，FIX-16）：L1 纯展示层。
+const UI_COMPONENT_LINE_BUDGET = 80;
+// 单函数行数预算（宪章 §3 / Standards M-11，FIX-16）。
+const FUNCTION_LINE_BUDGET = 60;
+// 渲染函数例外（宪章 §3「允许渲染函数例外」）：函数体里「首个 JSX return 到末尾」
+// 算渲染部分，其余算逻辑部分；逻辑部分 ≤ 单函数预算即视为渲染函数，降级为告警
+// 不计退出码。这样长 JSX 不会制造噪音，而「页面组件里塞 100 行 hook 编排」
+// 仍按违规处理——那正是宪章要拦的东西。
 // hook 扫描根：宪章把预算写在「自定义 hook」上，不限 feature——src/hooks/ 是
 // 同一类债务的旧盲区（FIX-9 对 invoke 补过 App.tsx 与 components 的同类盲区）。
 const HOOK_SCAN_ROOTS = ["src/features", "src/hooks"];
@@ -62,7 +80,17 @@ const HOOK_FILE_RE = /^use[A-Za-z0-9_-]*\.(?:ts|tsx)$/;
 const FEATURE_DIR = "src/features";
 // 幅度型规则：基线登记的是「当前超标幅度」（hook 行数 / 目录文件数），
 // 幅度变大即视为新增债务（例如 accounts 40 文件 → 41 文件必须报错）。
-const MAGNITUDE_RULES = new Set(["hook-line-budget", "feature-dir-budget"]);
+const MAGNITUDE_RULES = new Set([
+  "hook-line-budget",
+  "feature-dir-budget",
+  "ui-component-line-budget",
+  "function-line-budget",
+]);
+// ui 组件预算扫描域（宪章 §3 写的是 ui/ 组件，故只收 .tsx）。
+const UI_COMPONENT_DIR = "src/ui";
+const UI_COMPONENT_EXTENSIONS = new Set([".tsx"]);
+// 单函数预算扫描域（宪章 §3 未限目录；FIX-16 定为三个前端层）。
+const FUNCTION_SCAN_DIRS = ["src/features", "src/ui", "src/platform"];
 
 // 行数预算扫描范围（features / ui 暂不存在时跳过）。
 const SOURCE_DIRS = ["src/app", "src/features", "src/ui"];
@@ -101,6 +129,8 @@ const RULES = {
   "viewport-min-height": "min-height 视口真源唯一（仅 " + VIEWPORT_MIN_HEIGHT_OWNER + "）",
   "hook-line-budget": "hook 行数预算（上限 " + HOOK_LINE_BUDGET + " 行）",
   "feature-dir-budget": "feature 目录文件数（上限 " + FEATURE_FILE_BUDGET + " 个）",
+  "ui-component-line-budget": "ui 组件行数预算（上限 " + UI_COMPONENT_LINE_BUDGET + " 行）",
+  "function-line-budget": "单函数行数预算（上限 " + FUNCTION_LINE_BUDGET + " 行，渲染函数告警）",
 };
 const RULE_ORDER = Object.keys(RULES);
 
@@ -278,14 +308,18 @@ function isWhitelisted(file, whitelist) {
 
 const violations = [];
 
-function record(file, line, rule, text, magnitude) {
+function record(file, line, rule, text, magnitude, scope) {
   violations.push({
     file,
     line,
     rule,
     text: String(text || "").trim().slice(0, 120),
-    // 幅度型规则（hook 行数 / 目录文件数）带实际数值，供基线按「幅度」比对。
+    // 幅度型规则（hook 行数 / 目录文件数 / ui 组件行数 / 单函数行数）带实际数值，
+    // 供基线按「幅度」比对。
     magnitude: MAGNITUDE_RULES.has(rule) ? Number(magnitude) || 0 : undefined,
+    // 可选的二级归属（单函数规则用函数名）：同一文件里多个超标函数各自记账，
+    // 否则两条幅度会挤在一个 file::rule 键上，较大的那条永远被判「新增」。
+    scope: typeof scope === "string" && scope !== "" ? scope : undefined,
   });
 }
 
@@ -507,17 +541,377 @@ function runFeatureDirBudget(scanned) {
 }
 
 // ============================================================================
+// 启发式函数跨度（宪章 §3「单函数 60 行」，FIX-16）
+// ============================================================================
+//
+// 为什么是启发式：仓库没有 AST 依赖（无第三方依赖是脚本的硬约束），只能靠
+// 花括号配对。三条已知口径与它们的处理：
+//   1. 类型声明里的箭头是函数类型而不是函数体 —— 反向扫描判定「类型位置」
+//      （左边是 type/interface/extends/as/泛型闭合等）即跳过。不跳过时
+//      Record<string, (x) => Y> 这类注解会被当成一个巨大函数体。
+//   2. 箭头返回括号包裹的对象字面量 —— 括号里是字面量，不是函数体，跳过。
+//   3. class / 对象字面量方法（name(args) { … }）无 function/箭头 关键字。
+//      实测全仓仅 1 处（environmentActionDispatch 内层箭头，已被箭头规则覆盖），
+//      故不做通用支持；这条限制写在报告里。
+// 掩码：先用 maskComments 去注释，再用 maskStringBodies 去字符串内容——两者
+// 保留换行，故行号与原文一一对应，跨度可直接换算成行数。
+
+const IDENT_CHAR_RE = /[A-Za-z0-9_$]/;
+// 反查函数名时命中的关键字说明「这不是一个具名函数」，只作占位。
+const NON_NAME_KEYWORDS = new Set([
+  "return", "await", "void", "typeof", "new", "yield", "delete", "in", "of",
+  "case", "else", "do", "throw", "default", "export", "async", "const", "let", "var",
+]);
+
+function skipSpaces(source, index) {
+  let i = index;
+  while (i < source.length && /\s/.test(source[i])) i += 1;
+  return i;
+}
+
+function matchParen(source, open) {
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "(") depth += 1;
+    else if (source[i] === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function matchBrace(source, open) {
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** 从闭合符号位置反向跳过一整个 (…) / […] / {…}，返回开符号前一位。 */
+function skipGroupBackward(source, close, openChar, closeChar) {
+  let depth = 0;
+  for (let i = close; i >= 0; i -= 1) {
+    if (source[i] === closeChar) depth += 1;
+    else if (source[i] === openChar) {
+      depth -= 1;
+      if (depth === 0) return i - 1;
+    }
+  }
+  return -1;
+}
+
+/** 取箭头函数 / 赋值左侧的名字（对象属性名、变量名、调用参数名）。 */
+function nameBefore(source, arrowIndex) {
+  let i = arrowIndex - 1;
+  while (i >= 0 && /\s/.test(source[i])) i -= 1;
+  if (source[i] === ")") i = skipGroupBackward(source, i, "(", ")");
+  if (i < 0) return "(anon)";
+  while (i >= 0 && /\s/.test(source[i])) i -= 1;
+  if (source[i] === ":") {
+    i -= 1;
+    while (i >= 0 && /\s/.test(source[i])) i -= 1;
+  }
+  const end = i + 1;
+  while (i >= 0 && IDENT_CHAR_RE.test(source[i])) i -= 1;
+  const word = source.slice(i + 1, end);
+  if (word === "") return "(anon)";
+  return NON_NAME_KEYWORDS.has(word) ? "(inner)" : word;
+}
+
+/** 箭头是否处在类型位置（函数类型注解、type/interface 声明、泛型实参）。 */
+function isTypePosition(source, arrowIndex) {
+  let i = arrowIndex - 1;
+  for (;;) {
+    while (i >= 0 && /\s/.test(source[i])) i -= 1;
+    if (i < 0) return false;
+    const ch = source[i];
+    if (ch === ")") {
+      i = skipGroupBackward(source, i, "(", ")");
+      if (i < 0) return false;
+      continue;
+    }
+    if (ch === "]") {
+      i = skipGroupBackward(source, i, "[", "]");
+      if (i < 0) return false;
+      continue;
+    }
+    if (ch === ">" || ch === "<") return true;
+    if (ch === "|" || ch === "&" || ch === "?" || ch === "." || ch === "," || ch === ":") {
+      i -= 1;
+      continue;
+    }
+    if (IDENT_CHAR_RE.test(ch)) {
+      const end = i + 1;
+      while (i >= 0 && IDENT_CHAR_RE.test(source[i])) i -= 1;
+      const word = source.slice(i + 1, end);
+      if (
+        word === "type" || word === "interface" || word === "extends" || word === "implements" ||
+        word === "as" || word === "satisfies" || word === "typeof" || word === "keyof" ||
+        word === "readonly"
+      ) return true;
+      if (
+        word === "const" || word === "let" || word === "var" || word === "return" ||
+        word === "export" || word === "default" || word === "function" || word === "new" ||
+        word === "void" || word === "await" || word === "async"
+      ) return false;
+      continue;
+    }
+    return false;
+  }
+}
+
+/** 箭头体是括号包裹的对象字面量时返回 true（字面量不是函数体）。 */
+function isParenthesizedObjectBody(source, arrowIndex) {
+  const open = skipSpaces(source, arrowIndex + 2);
+  if (source[open] !== "(") return false;
+  return source[skipSpaces(source, open + 1)] === "{";
+}
+
+function lineStartOffsets(source) {
+  const starts = [0];
+  for (let i = 0; i < source.length; i += 1) if (source[i] === "\n") starts.push(i + 1);
+  return starts;
+}
+
+/** 偏移 → 1 基行号（二分，大文件避免逐字符计数）。 */
+function lineAt(starts, offset) {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (starts[mid] <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low + 1;
+}
+
+/**
+ * 扫描一个文件里的 function 声明与箭头函数，返回跨度。
+ * 嵌套函数各自独立记账（continue 而非 i = end），所以一个 200 行的页面函数
+ * 不会把它内部的小 hook 一起吞掉。
+ */
+function scanFunctionSpans(source) {
+  const masked = maskStringBodies(maskComments(source, true));
+  const starts = lineStartOffsets(masked);
+  const spans = [];
+  const length = masked.length;
+  for (let i = 0; i < length; i += 1) {
+    const ch = masked[i];
+    if (ch === "f" && masked.startsWith("function", i) && !IDENT_CHAR_RE.test(masked[i - 1] || "")) {
+      let j = skipSpaces(masked, i + 8);
+      if (masked[j] === "*") j = skipSpaces(masked, j + 1);
+      const nameStart = j;
+      while (j < length && IDENT_CHAR_RE.test(masked[j])) j += 1;
+      const name = masked.slice(nameStart, j) || "(anon)";
+      j = skipSpaces(masked, j);
+      if (masked[j] === "<") {
+        // 泛型参数 <T>(…)：跳过到配对闭合。
+        let depth = 0;
+        for (; j < length; j += 1) {
+          if (masked[j] === "<") depth += 1;
+          else if (masked[j] === ">") {
+            depth -= 1;
+            if (depth === 0) {
+              j += 1;
+              break;
+            }
+          }
+        }
+        j = skipSpaces(masked, j);
+      }
+      if (masked[j] !== "(") continue;
+      const paramsClose = matchParen(masked, j);
+      if (paramsClose < 0) continue;
+      // 参数表之后可能是返回类型注解：跳到函数体的左花括号（跳过泛型/对象类型）。
+      let k = skipSpaces(masked, paramsClose + 1);
+      let angle = 0;
+      let bodyOpen = -1;
+      for (; k < length; k += 1) {
+        const c = masked[k];
+        if (c === "<") angle += 1;
+        else if (c === ">") angle = Math.max(0, angle - 1);
+        else if (c === "{" && angle === 0) {
+          bodyOpen = k;
+          break;
+        } else if (c === ";" && angle === 0) break;
+        else if (c === "=" && masked[k + 1] !== ">" && angle === 0) break;
+      }
+      if (bodyOpen < 0) continue;
+      const bodyClose = matchBrace(masked, bodyOpen);
+      if (bodyClose < 0) continue;
+      spans.push({
+        kind: "function",
+        name,
+        start: lineAt(starts, i),
+        end: lineAt(starts, bodyClose),
+        bodyStart: bodyOpen,
+        bodyEnd: bodyClose,
+      });
+      continue;
+    }
+    if (ch === "=" && masked[i + 1] === ">") {
+      if (isTypePosition(masked, i)) continue;
+      if (isParenthesizedObjectBody(masked, i)) continue;
+      const bodyStart = skipSpaces(masked, i + 2);
+      if (masked[bodyStart] === "{") {
+        const bodyClose = matchBrace(masked, bodyStart);
+        if (bodyClose < 0) continue;
+        spans.push({
+          kind: "arrow",
+          name: nameBefore(masked, i),
+          start: lineAt(starts, i),
+          end: lineAt(starts, bodyClose),
+          bodyStart,
+          bodyEnd: bodyClose,
+        });
+        continue;
+      }
+      // 表达式体：扫到深度 0 的分号 / 逗号 / 外层闭合符为止。
+      let depth = 0;
+      let exprEnd = -1;
+      for (let m = bodyStart; m < length; m += 1) {
+        const c = masked[m];
+        if (c === "(" || c === "[" || c === "{") depth += 1;
+        else if (c === ")" || c === "]" || c === "}") {
+          depth -= 1;
+          if (depth < 0) {
+            exprEnd = m;
+            break;
+          }
+        } else if ((c === ";" || c === ",") && depth === 0) {
+          exprEnd = m;
+          break;
+        }
+      }
+      if (exprEnd < 0) continue;
+      spans.push({
+        kind: "arrow-expr",
+        name: nameBefore(masked, i),
+        start: lineAt(starts, i),
+        end: lineAt(starts, exprEnd),
+        bodyStart,
+        bodyEnd: exprEnd,
+      });
+      continue;
+    }
+  }
+  return { spans, masked, starts };
+}
+
+/**
+ * 渲染部分行数：从函数体内首个「return ( JSX」到函数末尾。无 JSX return 返回 0。
+ *
+ * 口径解释：渲染函数的长度主要来自 JSX 结构本身，拆 JSX 不等于降复杂度；而
+ * hook / 纯映射 / 适配器的长度来自逻辑分支，拆了才真的可测。因此只用「非渲染
+ * 部分」（total - renderLines）判断，而不是整体长度。
+ * 已知限制：若函数在早期分支就 return 一段小 JSX（如 loading 骨架），渲染部分
+ * 会被低估、逻辑部分被高估——方向偏严格（多报而非漏报），可接受。
+ */
+function renderBodyLines(span, masked, starts) {
+  const body = masked.slice(span.bodyStart, span.bodyEnd);
+  const match = /\breturn\s*(?:\(\s*)?<[A-Za-z>]/.exec(body);
+  if (match === null) return 0;
+  const jsxStartLine = lineAt(starts, span.bodyStart + match.index);
+  return span.end - jsxStartLine + 1;
+}
+
+/**
+ * ui 组件行数预算（宪章 §3 / Standards M-11，FIX-16）：src/ui 下 .tsx > 80 行。
+ *
+ * 为什么只扫 .tsx：宪章写的是「ui/ 组件」；ui/ 下的纯 .ts（常量表、类型）不是
+ * 组件。若将来 ui/ 出现组件级的 .ts（返回 JSX 的工厂），再扩口径。
+ * 幅度型基线：登记当前行数，涨了就报新增。
+ */
+function runUiComponentLineBudget(scanned) {
+  const { files, missing } = listFiles(UI_COMPONENT_DIR, UI_COMPONENT_EXTENSIONS);
+  scanned.push({ dir: UI_COMPONENT_DIR, count: files.length, missing, uiComponent: true });
+  for (const abs of files) {
+    const lines = countLines(readFileSync(abs, "utf8"));
+    if (lines > UI_COMPONENT_LINE_BUDGET) {
+      record(
+        toRel(abs),
+        1,
+        "ui-component-line-budget",
+        "共 " + lines + " 行（上限 " + UI_COMPONENT_LINE_BUDGET + "）",
+        lines,
+      );
+    }
+  }
+}
+
+/**
+ * 单函数行数预算（宪章 §3 / Standards M-11，FIX-16）：单函数 > 60 行。
+ *
+ * 判定分三层：
+ *   1. 启发式跨度 > 60 行才算候选；
+ *   2. 逻辑部分（跨度 - 渲染部分）≤ 60 行 → 渲染函数，宪章明文允许例外，
+ *      只进告警列表（warnings），不计入 violations / 退出码；
+ *   3. 其余按违规记账，scope = 函数名，使同文件多个超标函数各自一条基线。
+ * 告警单独返回，由 main 打印——这样「真实执行了一次」但噪音不阻断 CI。
+ */
+function runFunctionLineBudget(scanned) {
+  const warnings = [];
+  for (const dirRel of FUNCTION_SCAN_DIRS) {
+    const { files, missing } = listFiles(dirRel, CODE_EXTENSIONS);
+    scanned.push({ dir: dirRel, count: files.length, missing, functionBudget: true });
+    for (const abs of files) {
+      const file = toRel(abs);
+      const { spans, masked, starts } = scanFunctionSpans(readFileSync(abs, "utf8"));
+      for (const span of spans) {
+        const lines = span.end - span.start + 1;
+        if (lines <= FUNCTION_LINE_BUDGET) continue;
+        const renderLines = renderBodyLines(span, masked, starts);
+        const logicLines = lines - renderLines;
+        if (renderLines > 0 && logicLines <= FUNCTION_LINE_BUDGET) {
+          warnings.push({
+            file,
+            line: span.start,
+            text:
+              span.name + " 共 " + lines + " 行（其中 JSX " + renderLines + " 行，逻辑 " +
+              logicLines + " 行；渲染函数例外：告警不计退出码）",
+          });
+          continue;
+        }
+        record(
+          file,
+          span.start,
+          "function-line-budget",
+          span.name + " 共 " + lines + " 行（上限 " + FUNCTION_LINE_BUDGET + "）",
+          lines,
+          span.name,
+        );
+      }
+    }
+  }
+  return warnings;
+}
+// ============================================================================
 // 基线读写与比对
 // ============================================================================
 
+/**
+ * 条目键：file::rule，带二级归属（单函数的函数名）时再拼一段 file::rule::scope。
+ * 为什么要 scope：同一文件里可能有多个超标函数，只按 file::rule 记账会让它们
+ * 挤成一条幅度，较大的那个永远把较小的那个判成「新增」。
+ */
 function keyOf(item) {
-  return item.file + "::" + item.rule;
+  const base = item.file + "::" + item.rule;
+  return item.scope === undefined ? base : base + "::" + item.scope;
 }
 
-/** 条目键（file::rule）拆回 { file, rule }。 */
+/** 条目键拆回 { file, rule, scope }（scope 仅在带二级归属时存在）。 */
 function splitKey(key) {
-  const splitAt = key.lastIndexOf("::");
-  return { file: key.slice(0, splitAt), rule: key.slice(splitAt + 2) };
+  const parts = key.split("::");
+  const file = parts[0];
+  const rule = parts[1] || "";
+  const scope = parts.length > 2 ? parts.slice(2).join("::") : undefined;
+  return { file, rule, scope };
 }
 
 function countByFileRule(items) {
@@ -556,8 +950,9 @@ function loadBaseline() {
       count,
       budget: Number.isFinite(budget) ? budget : undefined,
       note: typeof entry.note === "string" ? entry.note : undefined,
+      scope: typeof entry.scope === "string" && entry.scope !== "" ? entry.scope : undefined,
     };
-    const key = entry.file + "::" + entry.rule;
+    const key = entry.file + "::" + entry.rule + (record.scope === undefined ? "" : "::" + record.scope);
     if (MAGNITUDE_RULES.has(entry.rule)) {
       if (record.budget !== undefined) entries.set(key, record);
     } else if (count > 0) {
@@ -574,30 +969,33 @@ function writeBaseline(active, previous) {
     const key = keyOf(item);
     if (seen.has(key)) continue;
     seen.add(key);
-    const { file, rule } = splitKey(key);
+    const { file, rule, scope } = splitKey(key);
     const kept = previous.get(key);
+    const base = { file, rule, ...(scope === undefined ? {} : { scope }) };
     if (MAGNITUDE_RULES.has(rule)) {
       entries.push({
-        file,
-        rule,
+        ...base,
         count: 1,
         budget: item.magnitude,
         note: (kept && kept.note) || "",
       });
     } else {
       entries.push({
-        file,
-        rule,
+        ...base,
         count: active.filter((other) => keyOf(other) === key).length,
         note: (kept && kept.note) || "",
       });
     }
   }
-  entries.sort((a, b) => (a.file === b.file ? a.rule.localeCompare(b.rule) : a.file.localeCompare(b.file)));
+  entries.sort((a, b) => (a.file === b.file
+    ? a.rule === b.rule
+      ? String(a.scope || "").localeCompare(String(b.scope || ""))
+      : a.rule.localeCompare(b.rule)
+    : a.file.localeCompare(b.file)));
   const payload = {
     version: 2,
     generatedBy: "scripts/ui-guard.mjs --update-baseline",
-    note: "UI-CHARTER §3/§4 债务基线。计数型规则按「文件 + 规则」计数；幅度型规则（hook-line-budget / feature-dir-budget）登记当前超标幅度 budget，只允许收敛。note 字段写超标原因。债务只允许收敛；新增违规必须修掉或按宪章 §8 登记例外，禁止重写基线掩盖。",
+    note: "UI-CHARTER §3/§4 债务基线。计数型规则按「文件 + 规则」计数；幅度型规则（hook-line-budget / feature-dir-budget / ui-component-line-budget / function-line-budget）登记当前超标幅度 budget，只允许收敛。function-line-budget 额外带 scope（函数名），使同文件多个超标函数各自记账。note 字段写超标原因与建议拆分方式。债务只允许收敛；新增违规必须修掉或按宪章 §8 登记例外，禁止重写基线掩盖。",
     totalViolations: entries.reduce((sum, entry) => sum + entry.count, 0),
     entries,
   };
@@ -621,6 +1019,9 @@ function main() {
   runViewportMinHeight(scanned);
   runHookLineBudget(scanned);
   runFeatureDirBudget(scanned);
+  runUiComponentLineBudget(scanned);
+  // 单函数规则返回渲染函数告警（宪章 §3 允许的例外）：打印但不计退出码。
+  const functionWarnings = runFunctionLineBudget(scanned);
 
   const whitelist = loadWhitelist();
   const exempt = violations.filter((item) => isWhitelisted(item.file, whitelist));
@@ -644,6 +1045,15 @@ function main() {
     "[ui-guard] 白名单：" + EXCEPTIONS_FILE + " 豁免 " + exempt.length + " 处（" +
       new Set(exempt.map((item) => item.file)).size + " 个文件）",
   );
+  // 渲染函数例外（宪章 §3「允许渲染函数例外」）：只告警，不参与基线、不计退出码。
+  if (functionWarnings.length > 0) {
+    console.log(
+      "[ui-guard] 告警（渲染函数例外，不计退出码）" + functionWarnings.length + " 处：",
+    );
+    for (const warning of functionWarnings) {
+      console.log("  ! " + warning.file + ":" + warning.line + " " + warning.text);
+    }
+  }
 
   const previousBaseline = loadBaseline().entries;
 
