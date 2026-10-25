@@ -266,9 +266,10 @@ export function AccountsPage(props: AccountsPageProps) {
           />
         ) : (
           // 空态：文案与锚点来自 builder；actionLabel=null 即不给动作（过滤空态不冒充「添加账号」）。
+          // FIX-13（M-7）：未登记产品换独立锚点——同一条渲染路径，但一眼能区分「暂不支持」与「没有账号」。
           <EmptyState
             className={view.empty.testId}
-            testId={view.empty.testId}
+            testId={view.unsupportedProduct === true ? "account-center__unsupported" : view.empty.testId}
             description={view.empty.description}
             action={view.empty.actionLabel === null ? undefined : (
               <button className="btn btn--primary" type="button" onClick={() => handleHeaderAction(addActionIdOf(view))}>
