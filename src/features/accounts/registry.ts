@@ -21,14 +21,15 @@ const BUILDERS: Record<string, (snapshot: AccountsSnapshot) => AccountsView> = {
   workbuddy: (snapshot) => buildWorkBuddyAccountsView(payloadOf<WorkBuddyAccountsSnapshot>(snapshot, "workbuddy")),
 };
 
-/** fail-closed 空视图：无行、无动作、无过滤，空态文案不冒充任一产品。 */
-const EMPTY_VIEW: AccountsView = {
+/** fail-closed 空视图：无行、无动作、无过滤，空态文案不冒充任一产品；unsupportedProduct 让页面出「暂不支持」占位。 */
+export const EMPTY_ACCOUNTS_VIEW: AccountsView = {
   header: { title: ACCOUNT_TEXTS.pageTitle, badges: [], actions: [] },
   stats: null, filters: null, rows: [], totalCount: 0, listActions: [], detail: [],
-  empty: { description: "账号信息暂不可用，请稍后重试。", actionLabel: null, testId: "account-center__empty" },
+  empty: { description: ACCOUNT_TEXTS.unsupportedProduct, actionLabel: null, testId: "account-center__empty" },
+  unsupportedProduct: true,
 };
 
-/** 快照 → 视图模型：未知产品一律空视图（不抛错，页面按空态渲染）。 */
+/** 快照 → 视图模型：未知产品一律空视图（不抛错，页面按「暂不支持」占位渲染）。 */
 export function accountsViewFor(snapshot: AccountsSnapshot): AccountsView {
-  return BUILDERS[snapshot.productId]?.(snapshot) ?? EMPTY_VIEW;
+  return BUILDERS[snapshot.productId]?.(snapshot) ?? EMPTY_ACCOUNTS_VIEW;
 }

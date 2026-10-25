@@ -17,6 +17,7 @@ import {
   autoStatusOf,
   checkinTextsFor,
   checkinViewFor,
+  UNSUPPORTED_CHECKIN_TITLE,
   type CheckinAutoStatusView,
   type CheckinView,
 } from "./config";
@@ -210,6 +211,11 @@ export function CheckinPage({ productId, active, onNavigate }: CheckinPageProps)
 
       {loading && (
         <EmptyState title="正在读取签到信息…" className="checkin-page__empty" />
+      )}
+
+      {/* 未登记产品（FIX-13 / M-7）：一句「暂不支持」占位，不套用任一产品的签到能力。 */}
+      {!loading && view.unsupportedProduct === true && (
+        <EmptyState title={UNSUPPORTED_CHECKIN_TITLE} className="checkin-page__empty" testId="checkin-unsupported-product" />
       )}
 
       {/* 状态行：自动签到台账 / 演示模式 / 存储未就绪，一行说清。 */}

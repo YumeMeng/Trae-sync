@@ -17,20 +17,22 @@ const BUILDERS: Record<string, (snapshot: LibrarySnapshot) => LibraryView> = {
   workbuddy: (snapshot) => buildWorkBuddyLibraryView(payloadOf<WorkBuddyLibrarySnapshot>(snapshot, "workbuddy")),
 };
 
-/** fail-closed 空视图：无树、无查看器、无动作、无 tab；文案不冒充任一产品（同 accounts/registry 口径）。 */
-const EMPTY_VIEW: LibraryView = {
+/** fail-closed 空视图：无树、无查看器、无动作、无 tab；文案不冒充任一产品（同 accounts/registry 口径）。
+ *  unsupportedProduct 让页面出「暂不支持」占位。 */
+export const EMPTY_LIBRARY_VIEW: LibraryView = {
   productId: "", libraryId: "",
-  header: { title: "库信息暂不可用", regionLabel: LIBRARY_TEXTS.detailRegionMaster, pageTitleAttr: "master-library",
+  header: { title: LIBRARY_TEXTS.unsupportedProduct, regionLabel: LIBRARY_TEXTS.detailRegionMaster, pageTitleAttr: "master-library",
     readonlyBadge: null, badgeProductId: null, back: null, refresh: null },
   tabs: [], loadingNote: null, error: null,
-  empty: { title: "库信息暂不可用，请稍后重试。", hint: "", actionLabel: null, actionId: "", actionTestId: null, testId: "" },
+  empty: { title: LIBRARY_TEXTS.unsupportedProduct, hint: "", actionLabel: null, actionId: "", actionTestId: null, testId: "" },
   stats: null, filter: null, includeDeleted: null, search: null,
-  tree: [], treeEmpty: "库信息暂不可用，请稍后重试。", viewer: null,
+  tree: [], treeEmpty: LIBRARY_TEXTS.unsupportedProduct, viewer: null,
   batchBar: null, selectionEntry: null, draftBar: null, archive: null, checkup: null, plugins: null, info: null,
   notices: [], texts: LIBRARY_VIEW_TEXTS.trae_cn,
+  unsupportedProduct: true,
 };
 
-/** 快照 → 视图模型：未知产品一律空视图（不抛错，页面按空态渲染）。 */
+/** 快照 → 视图模型：未知产品一律空视图（不抛错，页面按「暂不支持」占位渲染）。 */
 export function libraryViewFor(snapshot: LibrarySnapshot): LibraryView {
-  return BUILDERS[snapshot.productId]?.(snapshot) ?? EMPTY_VIEW;
+  return BUILDERS[snapshot.productId]?.(snapshot) ?? EMPTY_LIBRARY_VIEW;
 }

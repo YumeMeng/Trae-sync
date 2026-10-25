@@ -218,12 +218,13 @@ export function LibraryPage(props: LibraryPageProps) {
     if (flow !== null) keepScroll.current = { top: flow.scrollTop, height: flow.scrollHeight };
     assembled?.loadOlder();
   };
-  // 未登记产品 fail-closed：不猜数据面，按 registry 空视图给一句失败说明（不套用任一产品的行语义）。
+  // 未登记产品 fail-closed：不猜数据面，按 registry 空视图给一句说明（不套用任一产品的行语义）。
+  // FIX-13 / M-7：未登记产品换「暂不支持」占位锚（与读取失败区分：不引导启动客户端，也不给重试）。
   if (assembled === null || view === null) {
-    const fallback = libraryViewFor({ productId } as unknown as LibrarySnapshot);
+    const fallback = libraryViewFor({ productId } as unknown as LibrarySnapshot), unsupported = fallback.unsupportedProduct === true;
     return (
       <LibraryShell view={fallback} onAction={NO_ACTION} onTabChange={NO_ACTION}>
-        <EmptyState panel role="alert" description={fallback.empty?.title} />
+        <EmptyState panel role={unsupported ? "status" : "alert"} description={fallback.empty?.title} testId={unsupported ? "library-unsupported-product" : undefined} />
       </LibraryShell>
     );
   }

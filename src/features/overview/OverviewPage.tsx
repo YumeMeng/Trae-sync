@@ -91,6 +91,16 @@ export function OverviewPage({ state, active, productId, onNavigate }: OverviewP
         </div>
       )}
 
+      {/* 未登记产品（FIX-13 / M-7）：只给一句「暂不支持」占位，不套用任一产品的指标与动作。 */}
+      {view.unsupportedProduct === true && (
+        <EmptyState
+          title={view.empty?.title ?? "该产品暂不支持总览。"}
+          icon={EMPTY_ICONS.database}
+          className="overview-page__empty-hint"
+          testId="overview-unsupported-product"
+        />
+      )}
+
       {/* 摘要条：每产品的指标集来自声明式配置（3–5 个）。 */}
       {view.groups.map((group) => (
         <section
@@ -118,8 +128,8 @@ export function OverviewPage({ state, active, productId, onNavigate }: OverviewP
         </section>
       ))}
 
-      {/* 空态：一句结论（≤25 字），不给段落。 */}
-      {view.empty !== null && (
+      {/* 空态：一句结论（≤25 字），不给段落（未登记产品已由上方占位表达，不重复）。 */}
+      {view.unsupportedProduct !== true && view.empty !== null && (
         <EmptyState
           title={view.empty.title}
           icon={EMPTY_ICONS[view.empty.icon]}

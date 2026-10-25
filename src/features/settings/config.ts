@@ -62,6 +62,8 @@ export interface SettingsView {
   readonly header: { readonly eyebrow: string; readonly title: string; readonly regionLabel: string; readonly pageTitleAttr: string };
   readonly autoCheckin: AutoCheckinView | null; readonly backup: BackupSectionView | null;
   readonly texts: SettingsTexts;
+  /** true = 产品未登记（FIX-13）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
+  readonly unsupportedProduct?: true;
 }
 /** 页面级文案（操作结果一律经 notify 发出；前缀取产品展示名）。 */
 export interface SettingsTexts { readonly notificationPrefix: string; readonly fallbackFailure: string }
@@ -80,26 +82,30 @@ export interface BackupCapabilities {
 }
 /** 设置页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
 export interface SettingsCapabilities {
-  readonly accountParticipation: "accounts-detail-only" | "settings-and-detail"; // B 逐账号参与开关位置（WB 多设置页清单）
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  readonly supported: boolean;
+  readonly accountParticipation: "accounts-detail-only" | "settings-and-detail" | "none"; // B 逐账号参与开关位置（WB 多设置页清单；none = 未登记）
   readonly participateAll: boolean; // A 批量「全部参与（N）」入口：仅 WB
-  readonly autoCheckin: "inline" | "shared-card-with-participation"; // B 调度语义一致，WB 多参与清单
+  readonly autoCheckin: "inline" | "shared-card-with-participation" | "none"; // B 调度语义一致，WB 多参与清单（none = 未登记）
   readonly environmentSection: false; // C 两侧 absent（数据根/客户端启停归环境页）
   readonly backup: BackupCapabilities;
-  readonly pluginsEntry: "library-tab" | "absent"; // C 两侧 absent（插件工作台在库页；WB 无插件体系）
+  readonly pluginsEntry: "library-tab" | "absent" | "none"; // C 两侧 absent（插件工作台在库页；WB 无插件体系；none = 未登记）
   readonly aboutEntry: false; // C 两侧 absent（版本仅见环境页 WB 客户端卡与包 version）
   // B 读取门禁：P4f-5 合并页统一取 TRAE 口径（active 门禁 + 逐路代次守卫）。旧 WB 是「挂载即读」，
   // 本票有意改为可见才读（减少后台 IPC），行为变更记 docs/architecture/KNOWN-ISSUES.md K-11。
-  readonly readGate: "active-gated-version-guarded";
-  readonly pageRegion: "settings"; // C 页头契约（role=region aria-label="设置" + h1[data-page-title=settings]）
+  readonly readGate: "active-gated-version-guarded" | "none";
+  readonly pageRegion: "settings" | "none"; // C 页头契约（role=region aria-label="设置" + h1[data-page-title=settings]；none = 未登记）
 }
 export const SETTINGS_CAPABILITIES: Record<string, SettingsCapabilities> = {
   trae_cn: {
+    supported: true,
     accountParticipation: "accounts-detail-only", participateAll: false, autoCheckin: "inline", environmentSection: false,
     backup: { deletion: false, safetyChain: "none", retention: true, location: true,
       credentials: "toggle-default-off", attachments: "wal-badge", receipt: "checkup-relaunch" },
     pluginsEntry: "library-tab", aboutEntry: false, readGate: "active-gated-version-guarded", pageRegion: "settings",
   },
   workbuddy: {
+    supported: true,
     accountParticipation: "settings-and-detail", participateAll: true, autoCheckin: "shared-card-with-participation",
     environmentSection: false,
     backup: { deletion: true, safetyChain: "restore-safety-backup", retention: false, location: false,
@@ -107,17 +113,24 @@ export const SETTINGS_CAPABILITIES: Record<string, SettingsCapabilities> = {
     pluginsEntry: "absent", aboutEntry: false, readGate: "active-gated-version-guarded", pageRegion: "settings",
   },
 };
-/** 未登记产品回退最保守一档（无删除/无保链/无保留/无位置，不猜能力）。 */
-export const DEFAULT_SETTINGS_CAPABILITIES: SettingsCapabilities = SETTINGS_CAPABILITIES.workbuddy;
-/** 按产品取能力表（页面与 builder 的唯一产品差异入口）。 */
+/** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
+export const UNSUPPORTED_SETTINGS_CAPABILITIES: SettingsCapabilities = {
+  supported: false, accountParticipation: "none", participateAll: false, autoCheckin: "none",
+  environmentSection: false,
+  backup: { deletion: false, safetyChain: "none", retention: false, location: false,
+    credentials: "always-included", attachments: "file-count", receipt: "rolled-over-safety" },
+  pluginsEntry: "none", aboutEntry: false, readGate: "none", pageRegion: "none",
+};
+/** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export const settingsCapabilitiesFor = (productId: string): SettingsCapabilities =>
-  SETTINGS_CAPABILITIES[productId] ?? DEFAULT_SETTINGS_CAPABILITIES;
+  SETTINGS_CAPABILITIES[productId] ?? UNSUPPORTED_SETTINGS_CAPABILITIES;
 
 // ===== 文案表（逐字保留旧实现；行号见每组注释） =====
 
 export const SETTINGS_TEXTS = {
   // 页头/页面级兜底：L261/264/265/255（WB 页头逐字相同）
   regionLabel: "设置", pageTitle: "设置", eyebrow: "偏好与安全", fallbackFailure: "自动签到设置保存失败。",
+  unsupportedProduct: "该产品暂不支持设置项。", // FIX-13：未登记产品占位句（不冒充任一产品）
   // TRAE 自动签到内联三件：L272/273/276/285/294/295/299/315
   autoEyebrow: "应用行为", autoTitle: "自动签到", autoOn: "已开启", autoOff: "已关闭",
   autoToggleTitle: "到点后各账号在 0-15 分钟内随机错峰执行；迟于设定时间打开应用会自动补偿执行。",

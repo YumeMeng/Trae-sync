@@ -68,9 +68,23 @@ export interface OverviewView {
   readonly secondary: OverviewAction | null;
   /** 读不到数据时的刷新入口（无则 null）。 */
   readonly refresh: { readonly label: string; readonly testId: string } | null;
+  /** true = 产品未登记（FIX-13 / M-7）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
+  readonly unsupportedProduct?: true;
 }
 
-/** 空视图：数据未到位 / 产品数据面不可读时的中性形态。 */
+/** 未登记产品的占位视图（FIX-13 / M-7 fail-closed）：无指标、无证据、无动作，只留一句「暂不支持」。 */
+export const UNSUPPORTED_VIEW: OverviewView = {
+  groups: [],
+  evidence: null,
+  pending: null,
+  empty: { title: "该产品暂不支持总览。", icon: "database", testId: "overview-unsupported" },
+  primary: null,
+  secondary: null,
+  refresh: null,
+  unsupportedProduct: true,
+};
+
+/** 空视图：数据未到位 / 产品数据面不可读时的中性形态（未登记产品不落这里，见 UNSUPPORTED_VIEW）。 */
 export const EMPTY_VIEW: OverviewView = {
   groups: [],
   evidence: null,
@@ -118,13 +132,16 @@ const VIEW_BUILDERS: Record<string, ViewBuilder> = {
   workbuddy: (snapshot) => workbuddyView(snapshot),
 };
 
-const DEFAULT_BUILDER: ViewBuilder = VIEW_BUILDERS[CURRENT_PRODUCT_ID];
-
-/** 按产品解析总览视图模型（页面唯一的产品差异入口）。 */
+/**
+ * 按产品解析总览视图模型（页面唯一的产品差异入口）。
+ * FIX-13 / M-7 fail-closed：未登记产品一律占位视图——不再回退 TRAE builder
+ * （旧行为会把 TRAE 的签到/主库指标套到未知产品上，等于凭空宣称能力）。
+ */
 export function overviewViewFor(
   productId: string,
   snapshot: OverviewSnapshot,
   state: WorkspaceStateDto | undefined,
 ): OverviewView {
-  return (VIEW_BUILDERS[productId] ?? DEFAULT_BUILDER)(snapshot, state);
+  const builder = VIEW_BUILDERS[productId];
+  return builder === undefined ? UNSUPPORTED_VIEW : builder(snapshot, state);
 }

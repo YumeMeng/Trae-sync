@@ -99,11 +99,20 @@ const NO_ACTION = () => undefined;
  * 只替换 Frame 的**正文**——Frame 与页头由页面唯一 return 持有，故「首读中 →
  * 读到数据」不会重建 section / h1（导航移焦契约，App.test 锁定）。
  */
-function EnvironmentSkeletonBody({ error, onRetry, retrying }: {
+function EnvironmentSkeletonBody({ error, onRetry, retrying, unsupported = false }: {
   readonly error: string | null;
   /** 缺省 = 本产品无读取入口（未登记产品），重试按钮禁用而不是假装能读。 */
   readonly onRetry?: () => void; readonly retrying: boolean;
+  /** true = 产品未登记（FIX-13）：走「暂不支持」占位，不摆成读取失败。 */
+  readonly unsupported?: boolean;
 }) {
+  if (unsupported) {
+    return (
+      <div data-testid="environment-skeleton">
+        <EmptyState panel role="status" testId="environment-unsupported-product" description={error ?? ENV_TEXTS.unsupportedProduct} />
+      </div>
+    );
+  }
   return (
     <div data-testid="environment-skeleton">
       {error === null ? (
@@ -192,8 +201,9 @@ export function EnvironmentPage({
           productBadge={<ProductBadge productId={productId} />}
           onAction={NO_ACTION}
         >
-          {/* 未登记产品无读取入口：不给重试（禁用而不是假装能读）。 */}
-          <EnvironmentSkeletonBody error={failure} onRetry={unregistered ? undefined : refresh} retrying={pending} />
+          {/* 未登记产品（FIX-13 / M-7）：一句「暂不支持」占位 + 不给重试（禁用而不是假装能读）。 */}
+          <EnvironmentSkeletonBody error={failure} onRetry={unregistered ? undefined : refresh} retrying={pending}
+            unsupported={unregistered} />
         </EnvironmentPageFrame>
       </>
     );

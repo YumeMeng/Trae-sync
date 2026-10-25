@@ -16,15 +16,16 @@ const BUILDERS: Record<string, (snapshot: EnvironmentSnapshot) => EnvironmentVie
   trae_cn: (snapshot) => buildTraeEnvironmentView(payloadOf<TraeEnvironmentSnapshot>(snapshot, "trae")),
   workbuddy: (snapshot) => buildWorkBuddyEnvironmentView(payloadOf<WorkBuddyEnvironmentSnapshot>(snapshot, "workbuddy")),
 };
-/** fail-closed 空视图：无卡、无体检、无辅助环境，文案不冒充任一产品。 */
-const EMPTY_VIEW: EnvironmentView = {
+/** fail-closed 空视图：无卡、无体检、无辅助环境，文案不冒充任一产品；unsupportedProduct 让页面出「暂不支持」占位。 */
+export const EMPTY_ENVIRONMENT_VIEW: EnvironmentView = {
   productId: "", header: { title: ENV_TEXTS.pageTitle, regionLabel: ENV_TEXTS.regionLabel, pageTitleAttr: "environment", badgeProductId: null, refresh: null },
-  loadingNote: null, error: { title: ENV_TEXTS.pageTitle, description: ENV_TEXTS.loadFailure, retryLabel: ENV_TEXTS.refresh },
-  master: null, masterHint: ENV_TEXTS.masterHintLoggedOut, checkup: null, capture: null, secondary: null,
+  loadingNote: null, error: { title: ENV_TEXTS.pageTitle, description: ENV_TEXTS.unsupportedProduct, retryLabel: ENV_TEXTS.refresh },
+  master: null, masterHint: "", checkup: null, capture: null, secondary: null,
   stats: null, backups: [], plugins: [],
   texts: { fallbackFailure: ENV_TEXTS.actionFailure, loadFailure: ENV_TEXTS.loadFailure, refreshFailedSuffix: ENV_TEXTS.refreshFailedSuffix },
+  unsupportedProduct: true,
 };
-/** 快照 → 视图模型：未知产品一律空视图（不抛错，页面按错误/空态渲染）。 */
+/** 快照 → 视图模型：未知产品一律空视图（不抛错，页面按「暂不支持」占位渲染）。 */
 export function environmentViewFor(snapshot: EnvironmentSnapshot): EnvironmentView {
-  return BUILDERS[snapshot.productId]?.(snapshot) ?? EMPTY_VIEW;
+  return BUILDERS[snapshot.productId]?.(snapshot) ?? EMPTY_ENVIRONMENT_VIEW;
 }

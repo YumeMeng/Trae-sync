@@ -90,15 +90,19 @@ export interface AccountsView {
   readonly listActions: readonly AccountActionView[];
   readonly empty: AccountsEmptyView;
   readonly detail: readonly DetailSectionView[];
+  /** true = 产品未登记（FIX-13）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
+  readonly unsupportedProduct?: true;
 }
 
 // ===== 能力表（照 P4c-design §2 的 A/B/C 结论；A=缺失、B=表现不同、C=一致） =====
 
 /** 账号页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
 export interface AccountCapabilities {
-  readonly badgeSlots: 1 | 2; // B 徽章槽：TRAE 两槽 / WB 单槽
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  readonly supported: boolean;
+  readonly badgeSlots: 0 | 1 | 2; // B 徽章槽：TRAE 两槽 / WB 单槽 / 未登记 0
   readonly creditsColumn: boolean; // B 积分列：TRAE 额度剩余 / WB 余额
-  readonly creditsKind: "quota-remaining" | "billing-balance"; // B 积分口径
+  readonly creditsKind: "quota-remaining" | "billing-balance" | "none"; // B 积分口径（none = 未登记产品）
   readonly mobileBackfill: boolean; // A 手机号补录 + 查重（WB 仅服务端脱敏）
   readonly archiveTag: boolean; // A 归档标记/开关：仅 WB
   readonly attentionFilter: boolean; // A G14 需处理过滤：仅 TRAE
@@ -107,17 +111,18 @@ export interface AccountCapabilities {
   readonly devices: boolean; // A 登录设备管理：仅 TRAE（work_cn 路由，不得改写）
   readonly resetDevice: boolean; // A 重置签到设备：仅 TRAE
   readonly toolSelection: boolean; // A 工具账号选择（≠ 官方切号）：仅 TRAE
-  readonly switchTransaction: "master-five-step" | "preview-confirm-coldstart"; // B 切号事务
+  readonly switchTransaction: "master-five-step" | "preview-confirm-coldstart" | "none"; // B 切号事务（none = 未登记）
   readonly switchProgress: boolean; // A 切号进度/回滚事件：仅 TRAE
-  readonly credentialRefresh: "batch-with-confirm" | "pool-renew"; // B 凭据刷新粒度
+  readonly credentialRefresh: "batch-with-confirm" | "pool-renew" | "none"; // B 凭据刷新粒度（none = 未登记）
   readonly capture: boolean; // A 客户端捕获入池：仅 WB
-  readonly loginBrowser: "isolated-or-system" | "system-only"; // B 登录浏览器
+  readonly loginBrowser: "isolated-or-system" | "system-only" | "none"; // B 登录浏览器（none = 未登记）
   readonly autoCheckinToggle: boolean; // C 自动签到参与开关（两产品都有）
-  readonly deleteScope: "archive-credential-credits" | "pool-record-profile"; // B 删除边界
+  readonly deleteScope: "archive-credential-credits" | "pool-record-profile" | "none"; // B 删除边界（none = 未登记）
 }
 
 export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
   trae_cn: {
+    supported: true,
     badgeSlots: 2, creditsColumn: true, creditsKind: "quota-remaining",
     mobileBackfill: true, archiveTag: false, attentionFilter: true,
     checkinSort: true, inlineCheckin: true, devices: true, resetDevice: true,
@@ -127,6 +132,7 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
     deleteScope: "archive-credential-credits",
   },
   workbuddy: {
+    supported: true,
     badgeSlots: 1, creditsColumn: true, creditsKind: "billing-balance",
     mobileBackfill: false, archiveTag: true, attentionFilter: false,
     checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
@@ -137,18 +143,29 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
   },
 };
 
-/** 未登记产品回退最保守一档（单槽、无补录/设备/过滤），不猜能力。 */
-export const DEFAULT_ACCOUNT_CAPABILITIES: AccountCapabilities = ACCOUNT_CAPABILITIES.workbuddy;
+/**
+ * 未登记产品的能力档（FIX-13 / M-7 fail-closed）：所有开关关闭、枚举取 none、supported=false。
+ * 不再套用 TRAE / WB 任一份能力——页面据 supported 渲染「该产品暂不支持」占位。
+ */
+export const UNSUPPORTED_ACCOUNT_CAPABILITIES: AccountCapabilities = {
+  supported: false, badgeSlots: 0, creditsColumn: false, creditsKind: "none",
+  mobileBackfill: false, archiveTag: false, attentionFilter: false,
+  checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
+  toolSelection: false, switchProgress: false, autoCheckinToggle: false,
+  switchTransaction: "none", credentialRefresh: "none",
+  capture: false, loginBrowser: "none", deleteScope: "none",
+};
 
-/** 按产品取能力表（页面与 builder 的唯一产品差异入口）。 */
+/** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export function accountCapabilitiesFor(productId: string): AccountCapabilities {
-  return ACCOUNT_CAPABILITIES[productId] ?? DEFAULT_ACCOUNT_CAPABILITIES;
+  return ACCOUNT_CAPABILITIES[productId] ?? UNSUPPORTED_ACCOUNT_CAPABILITIES;
 }
 
 // ===== 文案表（逐字保留旧页面口径，防 e2e/单测断言漂移；来源见每项注释） =====
 
 export const ACCOUNT_TEXTS = {
   pageTitle: "账号", // AccountPageSkeleton L103/131/152（骨架硬编码，冻结）
+  unsupportedProduct: "该产品暂不支持账号管理。", // FIX-13：未登记产品占位句（不冒充任一产品）
   loading: "正在读取账号信息…", // 同上
   emptyTrae: "尚未保存账号。点击右上角“添加账号”通过浏览器登录。", // AccountCenterTrae L1022/1042
   emptyTraeCheckin: "还没有账号。通过浏览器登录添加第一个账号，登录成功后即可签到。", // L1033

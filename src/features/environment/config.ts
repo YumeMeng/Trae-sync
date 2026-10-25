@@ -84,54 +84,65 @@ export interface EnvironmentView {
   readonly backups: readonly BackupEntryView[]; // 环境页恒空（备份归设置页）
   readonly plugins: readonly PluginRowView[]; // 环境页恒空（插件归库页）
   readonly texts: { readonly fallbackFailure: string; readonly loadFailure: string; readonly refreshFailedSuffix: string };
+  /** true = 产品未登记（FIX-13）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
+  readonly unsupportedProduct?: true;
 }
 
 // ===== 能力表（照 P4d-design §2 的 A/B/C 结论；A=缺失、B=表现不同、C=一致） =====
 
 /** 环境页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
 export interface EnvironmentCapabilities {
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  readonly supported: boolean;
   readonly instanceControl: boolean; // A 启停（启动/聚焦/关闭）：仅 TRAE（WB 只读状态卡，P19 决策 10）
-  readonly liveStats: "five-second-poll" | "manual-only"; // B 运行态轮询：TRAE 5 秒 / WB 仅手动刷新
-  readonly multiInstance: "full-lifecycle" | "pending"; // A 多实例列表：TRAE 全生命周期 / WB 待实验票
+  readonly liveStats: "five-second-poll" | "manual-only" | "none"; // B 运行态轮询：TRAE 5 秒 / WB 仅手动刷新（none = 未登记）
+  readonly multiInstance: "full-lifecycle" | "pending" | "none"; // A 多实例列表：TRAE 全生命周期 / WB 待实验票（none = 未登记）
   readonly environmentLifecycle: boolean; // A 创建/改名/删除（含删除规模预览）：仅 TRAE
-  readonly login: "environment-login" | "accounts-page-only"; // A 环境内登录账号：仅 TRAE
-  readonly loginHealth: "self-check" | "deep-health"; // B 登录健康口径：TRAE 自检四项 / WB deep health
-  readonly contentCheckup: "stale-empty-orphan" | "library-five-item"; // B 库内容体检：口径不同不可共用
-  readonly incorporate: "single-transaction" | "cwd-merge"; // B 收编：TRAE 单事务 / WB cwd 归并
+  readonly login: "environment-login" | "accounts-page-only" | "none"; // A 环境内登录账号：仅 TRAE（none = 未登记）
+  readonly loginHealth: "self-check" | "deep-health" | "none"; // B 登录健康口径：TRAE 自检四项 / WB deep health（none = 未登记）
+  readonly contentCheckup: "stale-empty-orphan" | "library-five-item" | "none"; // B 库内容体检：口径不同不可共用（none = 未登记）
+  readonly incorporate: "single-transaction" | "cwd-merge" | "none"; // B 收编：TRAE 单事务 / WB cwd 归并（none = 未登记）
   readonly cleanup: boolean; // A 空项目清理（全库口径）：仅 TRAE
-  readonly accountCapture: "environment-page" | "accounts-page"; // B 账号捕获入口位置
+  readonly accountCapture: "environment-page" | "accounts-page" | "none"; // B 账号捕获入口位置（none = 未登记）
   readonly secondaryCheckup: boolean; // A 副环境逐库体检区块：仅 TRAE
-  readonly plugins: "library-tab" | "absent"; // A 插件管理：TRAE 库详情 tab / WB 无插件体系
-  readonly backup: "settings-page"; // C 备份链均在设置页（滚动单份），本票不碰、不搬
-  readonly relaunchOutcome: "receipt-reported" | "absent"; // A 收编/清理回执的重启结果：仅 TRAE
-  readonly pageRegion: "environment"; // C 页头/region 契约（「环境」+ data-page-title="environment"）
-  readonly capabilityState: "collapsed-ready"; // C 三态塌缩后恒 ready（sectionStateOf 语义不复活）
+  readonly plugins: "library-tab" | "absent" | "none"; // A 插件管理：TRAE 库详情 tab / WB 无插件体系（none = 未登记）
+  readonly backup: "settings-page" | "none"; // C 备份链均在设置页（滚动单份），本票不碰、不搬（none = 未登记）
+  readonly relaunchOutcome: "receipt-reported" | "absent" | "none"; // A 收编/清理回执的重启结果：仅 TRAE（none = 未登记）
+  readonly pageRegion: "environment" | "none"; // C 页头/region 契约（「环境」+ data-page-title="environment"；none = 未登记）
+  readonly capabilityState: "collapsed-ready" | "none"; // C 三态塌缩后恒 ready（sectionStateOf 语义不复活）
 }
 export const ENV_CAPABILITIES: Record<string, EnvironmentCapabilities> = {
   trae_cn: {
+    supported: true,
     instanceControl: true, liveStats: "five-second-poll", multiInstance: "full-lifecycle", environmentLifecycle: true,
     login: "environment-login", loginHealth: "self-check", contentCheckup: "stale-empty-orphan", cleanup: true,
     incorporate: "single-transaction", accountCapture: "environment-page", secondaryCheckup: true, plugins: "library-tab",
     backup: "settings-page", relaunchOutcome: "receipt-reported", pageRegion: "environment", capabilityState: "collapsed-ready",
   },
   workbuddy: {
+    supported: true,
     instanceControl: false, liveStats: "manual-only", multiInstance: "pending", environmentLifecycle: false,
     login: "accounts-page-only", loginHealth: "deep-health", contentCheckup: "library-five-item", cleanup: false,
     incorporate: "cwd-merge", accountCapture: "accounts-page", secondaryCheckup: false, plugins: "absent",
     backup: "settings-page", relaunchOutcome: "absent", pageRegion: "environment", capabilityState: "collapsed-ready",
   },
 };
-/** 未登记产品回退最保守一档（无启停/无多实例/无清理），不猜能力。 */
-export const DEFAULT_ENV_CAPABILITIES: EnvironmentCapabilities = ENV_CAPABILITIES.workbuddy;
-/** 按产品取能力表（页面与 builder 的唯一产品差异入口）。 */
+/** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
+export const UNSUPPORTED_ENV_CAPABILITIES: EnvironmentCapabilities = {
+  supported: false, instanceControl: false, liveStats: "none", multiInstance: "none", environmentLifecycle: false,
+  login: "none", loginHealth: "none", contentCheckup: "none", incorporate: "none", cleanup: false,
+  accountCapture: "none", secondaryCheckup: false, plugins: "none", backup: "none", relaunchOutcome: "none",
+  pageRegion: "none", capabilityState: "none",
+};
+/** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export function envCapabilitiesFor(productId: string): EnvironmentCapabilities {
-  return ENV_CAPABILITIES[productId] ?? DEFAULT_ENV_CAPABILITIES;
+  return ENV_CAPABILITIES[productId] ?? UNSUPPORTED_ENV_CAPABILITIES;
 }
 // ===== 文案表（逐字保留旧页面口径；行号见每组注释，L=EnvironmentPage.tsx，WB=WorkBuddyEnvironmentPage.tsx） =====
 
 export const ENV_TEXTS = {
   // 页头/全局失败：L417/414/427/425/170/207
-  pageTitle: "环境", regionLabel: "环境", refresh: "刷新", refreshHint: "重新读取环境状态与体积", loadFailure: "环境状态暂时不可读取，请稍后重试。", actionFailure: "环境操作未能完成，请稍后重试。",
+  pageTitle: "环境", regionLabel: "环境", unsupportedProduct: "该产品暂不支持环境管理。", refresh: "刷新", refreshHint: "重新读取环境状态与体积", loadFailure: "环境状态暂时不可读取，请稍后重试。", actionFailure: "环境操作未能完成，请稍后重试。",
   // 主库卡：L439/440/455/655/652/665/663/677/675/693/687/689/690/463/464
   masterName: "主库", masterBadge: "默认环境", currentMeta: "当前登录", dataDirLabel: "数据目录", dataDirTitle: "主库数据目录：{path}", masterDetail: "详情", close: "关闭", masterDetailHint: "查看主库详情（对话记录、统计与备份）", closeHint: "关闭主库 TRAE 实例",
   launchBusy: "处理中…", launchUnknown: "状态未知", launchMasterRunning: "聚焦主库", launchMasterIdle: "启动主库", launchHintUnknown: "无法确认主库 TRAE 是否正在运行，实例操作暂不可用", launchHintRunning: "把主库 TRAE 窗口带到前台", launchHintIdle: "启动主库 TRAE 实例",

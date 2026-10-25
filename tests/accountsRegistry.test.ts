@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { CheckinOverviewEntryDto } from "../src/types/account_switch";
 import type { WorkBuddyAccountEntryDto } from "../src/types/product";
-import { ACCOUNT_CAPABILITIES, DEFAULT_ACCOUNT_CAPABILITIES, accountCapabilitiesFor } from "../src/features/accounts/config";
+import { ACCOUNT_CAPABILITIES, UNSUPPORTED_ACCOUNT_CAPABILITIES, accountCapabilitiesFor } from "../src/features/accounts/config";
 import { accountsViewFor, type AccountsSnapshot } from "../src/features/accounts/registry";
 import type { TraeAccountsSnapshot } from "../src/features/accounts/traeAccounts";
 import type { WorkBuddyAccountsSnapshot } from "../src/features/accounts/workbuddyAccounts";
@@ -72,14 +72,15 @@ describe("accountsViewFor 产品登记表", () => {
     expect(view.filters?.sortOptions.map((option) => option.key)).toEqual(["added", "name"]); // checkinSort=false
   });
 
-  // 契约：未登记产品 fail-closed——空视图、不抛错、空态文案不冒充任一产品。
+  // 契约：未登记产品 fail-closed——空视图、不抛错、空态文案不冒充任一产品，并标记 unsupportedProduct。
   it("未知产品返回空视图且不抛错", () => {
     const unknown = { productId: "future_product", trae: traeSnapshot() } as unknown as AccountsSnapshot;
     expect(() => accountsViewFor(unknown)).not.toThrow();
     expect(accountsViewFor(unknown)).toEqual({
       header: { title: "账号", badges: [], actions: [] },
       stats: null, filters: null, rows: [], totalCount: 0, listActions: [], detail: [],
-      empty: { description: "账号信息暂不可用，请稍后重试。", actionLabel: null, testId: "account-center__empty" },
+      empty: { description: "该产品暂不支持账号管理。", actionLabel: null, testId: "account-center__empty" },
+      unsupportedProduct: true,
     });
   });
 });
@@ -98,12 +99,17 @@ describe("accountCapabilitiesFor 能力表", () => {
     });
   });
 
-  // 契约：未知产品回退最保守一档（单槽、无补录/设备/过滤），不猜能力、不抛错。
-  it("未知产品回退到保守默认", () => {
-    expect(accountCapabilitiesFor("future_product")).toBe(DEFAULT_ACCOUNT_CAPABILITIES);
+  // 契约（FIX-13 / M-7）：未知产品拿到的是空能力档——不套用 TRAE 也不套用 WB 任一份能力。
+  it("未知产品拿到空能力档（不获得 TRAE/WB 能力）", () => {
+    expect(accountCapabilitiesFor("future_product")).toBe(UNSUPPORTED_ACCOUNT_CAPABILITIES);
     expect(accountCapabilitiesFor("future_product")).toMatchObject({
-      badgeSlots: 1, mobileBackfill: false, archiveTag: true, devices: false, resetDevice: false,
-      toolSelection: false, attentionFilter: false, checkinSort: false, inlineCheckin: false,
+      supported: false, badgeSlots: 0, creditsColumn: false, creditsKind: "none",
+      mobileBackfill: false, archiveTag: false, attentionFilter: false,
+      toolSelection: false, devices: false, resetDevice: false, inlineCheckin: false,
+      switchTransaction: "none", credentialRefresh: "none", capture: false, loginBrowser: "none",
     });
+    // 关键断言：不得与任一已登记产品的能力档同源（旧行为是回退 WB 那一份）。
+    expect(accountCapabilitiesFor("future_product")).not.toBe(ACCOUNT_CAPABILITIES.trae_cn);
+    expect(accountCapabilitiesFor("future_product")).not.toBe(ACCOUNT_CAPABILITIES.workbuddy);
   });
 });

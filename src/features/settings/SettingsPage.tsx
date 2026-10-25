@@ -1,5 +1,6 @@
 import { ConfirmDialog } from "../../components/shared/ConfirmDialog";
-import { settingsCapabilitiesFor, type SettingsView } from "./config";
+import { EmptyState } from "../../components/shared/EmptyState";
+import { SETTINGS_TEXTS, settingsCapabilitiesFor, type SettingsView } from "./config";
 import { settingsViewFor, type SettingsSnapshot } from "./registry";
 import { AutoCheckinSection } from "./components/AutoCheckinSection";
 import { BackupSection } from "./components/BackupSection";
@@ -69,6 +70,11 @@ export function SettingsPage({ active, productId }: SettingsPageProps) {
           <h1 data-page-title={view.header.pageTitleAttr} tabIndex={-1}>{view.header.title}</h1>
         </div>
       </header>
+
+      {/* 未登记产品（FIX-13 / M-7）：只有页头 + 一句「暂不支持」占位，不渲染任一产品的分区。 */}
+      {view.unsupportedProduct === true && (
+        <EmptyState description={SETTINGS_TEXTS.unsupportedProduct} testId="settings-unsupported-product" />
+      )}
 
       {/* 签到区（旧 L269-316 / WBA）：分区标题由组件自带，页面只按视图有无决定渲染。 */}
       {view.autoCheckin !== null && (

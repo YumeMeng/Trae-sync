@@ -75,6 +75,8 @@ export const EMPTY_SETTINGS_VIEW: SettingsView = {
   autoCheckin: null, backup: null,
   // 通知前缀留空：未登记产品没有展示名可借，不冒充任一产品（页面级兜底句仍用通用文案）。
   texts: { notificationPrefix: "", fallbackFailure: SETTINGS_TEXTS.fallbackFailure },
+  // FIX-13（M-7）：标记未登记产品，页面据此渲染「该产品暂不支持」占位，不套用任一产品能力。
+  unsupportedProduct: true,
 };
 
 /**

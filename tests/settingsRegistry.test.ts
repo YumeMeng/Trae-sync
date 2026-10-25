@@ -98,6 +98,8 @@ describe("SettingsSnapshot 判别联合（FIX-12 第一步）", () => {
       header: { eyebrow: "偏好与安全", title: "设置", regionLabel: "设置", pageTitleAttr: "settings" },
       autoCheckin: null, backup: null,
       texts: { notificationPrefix: "", fallbackFailure: "自动签到设置保存失败。" },
+      // FIX-13（M-7）：空视图同时标记 unsupportedProduct，页面据此出「该产品暂不支持」占位。
+      unsupportedProduct: true,
     });
   });
 });

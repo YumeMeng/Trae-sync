@@ -147,47 +147,58 @@ export interface LibraryView {
   readonly checkup: CheckupView | null; readonly plugins: PluginTabView | null; readonly info: LibraryInfoView | null;
   /** 页内提示（写门禁说明 / 归档原因）：testId 沿用旧页锚点（library-work-write-pending 等）。 */
   readonly notices: readonly LibraryNoticeView[]; readonly texts: LibraryViewTexts;
+  /** true = 产品未登记（FIX-13）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
+  readonly unsupportedProduct?: true;
 }
 // ===== 能力表（照 P4e-design §2 的 18 行 A/B/C；A=缺失、B=表现不同、C=一致） =====
 
 /** 库页能力开关：页面与 builder 只读本表，禁止再写 productId 分支。 */
 export interface LibraryCapabilities {
-  readonly sessionGrouping: "project-tree" | "cwd-groups"; // B §2-1 左栏分组：项目树 / cwd 转义目录逐组
+  /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false，页面据此出「暂不支持」占位。 */
+  readonly supported: boolean;
+  readonly sessionGrouping: "project-tree" | "cwd-groups" | "none"; // B §2-1 左栏分组：项目树 / cwd 转义目录逐组（none = 未登记）
   readonly projectSearch: boolean; // A §2-2 标题搜索（命中项目自动展开）
-  readonly selectionMode: "g22-linked" | "per-session"; // B §2-3 选择模式：项目↔会话联动 / 逐会话复选
-  readonly viewer: "relay-paged" | "inline-timeline"; // B §2-4/5 查看器（消息 DTO 不同，渲染不可共用）
-  readonly deleteMode: "hard-with-backup" | "soft-plus-purge"; // B §2-6 删除语义：真删 / 软删 + 彻底删
+  readonly selectionMode: "g22-linked" | "per-session" | "none"; // B §2-3 选择模式：项目↔会话联动 / 逐会话复选（none = 未登记）
+  readonly viewer: "relay-paged" | "inline-timeline" | "none"; // B §2-4/5 查看器（消息 DTO 不同，渲染不可共用；none = 未登记）
+  readonly deleteMode: "hard-with-backup" | "soft-plus-purge" | "none"; // B §2-6 删除语义：真删 / 软删 + 彻底删（none = 未登记）
   readonly softDeleteSeparate: boolean; // B §2-6 决策 7：软删与彻底删分开确认，不合并成一个确认层
-  readonly archive: "draft-apply" | "absent"; // A §2-7 归档（草稿持久化 + 关实例→单事务→重启）
-  readonly projectMerge: "master-remap" | "absent"; // B §2-8 项目归并（TRAE：会话改挂 + CN 跨账号）
-  readonly cwdMerge: "canonical-variants" | "absent"; // B §2-8 cwd 归并（WB 专属，不可与项目归并互换）
+  readonly archive: "draft-apply" | "absent" | "none"; // A §2-7 归档（草稿持久化 + 关实例→单事务→重启；none = 未登记）
+  readonly projectMerge: "master-remap" | "absent" | "none"; // B §2-8 项目归并（TRAE：会话改挂 + CN 跨账号；none = 未登记）
+  readonly cwdMerge: "canonical-variants" | "absent" | "none"; // B §2-8 cwd 归并（WB 专属，不可与项目归并互换；none = 未登记）
   readonly accountFilter: boolean; // A §2-9 账号过滤（WB 删除归属锚；TRAE 无下拉）
-  readonly stats: "four-state" | "library-five"; // B §2-10 统计口径（四态 + 计数 / WB 五项）
+  readonly stats: "four-state" | "library-five" | "none"; // B §2-10 统计口径（四态 + 计数 / WB 五项；none = 未登记）
   readonly checkupItems: number; // A §2-11 库体检项数（TRAE 0 / WB 5）
-  readonly pluginTab: "workbench" | "absent"; // A §2-12 插件 tab（已装/市场 + 跨账号卸载）
-  readonly libraryInfoTab: "info-and-backup" | "absent"; // A §2-13 库信息 tab（含备份对比）
-  readonly writeDoubleGate: "capability-and-ready" | "command-real-mode"; // B §2-14 写能力门禁
-  readonly readOnlyLibrary: "readonly-root" | "cloud-rows"; // B §2-15 只读边界（CN 整页 / cloud 行）
-  readonly pageRegion: "master-library"; // B §2-16 页头/region 契约（data-page-title="master-library"）
-  readonly relaunchOutcome: "relaunch-outcome" | "write-tail"; // B §2-17 进程纪律回执（relaunch_outcome / tail.restarted）
-  readonly backupChain: "latest-only" | "absent"; // A §2-18 备份链（库页只读最新一份，管理归设置页）
+  readonly pluginTab: "workbench" | "absent" | "none"; // A §2-12 插件 tab（已装/市场 + 跨账号卸载；none = 未登记）
+  readonly libraryInfoTab: "info-and-backup" | "absent" | "none"; // A §2-13 库信息 tab（含备份对比；none = 未登记）
+  readonly writeDoubleGate: "capability-and-ready" | "command-real-mode" | "none"; // B §2-14 写能力门禁（none = 未登记）
+  readonly readOnlyLibrary: "readonly-root" | "cloud-rows" | "none"; // B §2-15 只读边界（CN 整页 / cloud 行；none = 未登记）
+  readonly pageRegion: "master-library" | "none"; // B §2-16 页头/region 契约（data-page-title="master-library"；none = 未登记）
+  readonly relaunchOutcome: "relaunch-outcome" | "write-tail" | "none"; // B §2-17 进程纪律回执（relaunch_outcome / tail.restarted；none = 未登记）
+  readonly backupChain: "latest-only" | "absent" | "none"; // A §2-18 备份链（库页只读最新一份，管理归设置页；none = 未登记）
 }
 export const LIBRARY_CAPABILITIES: Record<string, LibraryCapabilities> = {
   trae_cn: {
+    supported: true,
     sessionGrouping: "project-tree", projectSearch: true, selectionMode: "g22-linked", viewer: "relay-paged", deleteMode: "hard-with-backup", softDeleteSeparate: false, archive: "draft-apply", projectMerge: "master-remap",
     cwdMerge: "absent", accountFilter: false, stats: "four-state", checkupItems: 0, pluginTab: "workbench", libraryInfoTab: "info-and-backup", writeDoubleGate: "capability-and-ready", readOnlyLibrary: "readonly-root",
     pageRegion: "master-library", relaunchOutcome: "relaunch-outcome", backupChain: "latest-only",
   },
   workbuddy: {
+    supported: true,
     sessionGrouping: "cwd-groups", projectSearch: false, selectionMode: "per-session", viewer: "inline-timeline", deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent", projectMerge: "absent",
     cwdMerge: "canonical-variants", accountFilter: true, stats: "library-five", checkupItems: 5, pluginTab: "absent", libraryInfoTab: "absent", writeDoubleGate: "command-real-mode", readOnlyLibrary: "cloud-rows", pageRegion: "master-library", relaunchOutcome: "write-tail", backupChain: "absent",
   },
 };
-/** 未登记产品回退最保守一档（无搜索/无归档/无插件/无体检），不猜能力。 */
-export const DEFAULT_LIBRARY_CAPABILITIES: LibraryCapabilities = LIBRARY_CAPABILITIES.workbuddy;
-/** 按产品取能力表（页面与 builder 的唯一产品差异入口）。 */
+/** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
+export const UNSUPPORTED_LIBRARY_CAPABILITIES: LibraryCapabilities = {
+  supported: false, sessionGrouping: "none", projectSearch: false, selectionMode: "none", viewer: "none",
+  deleteMode: "none", softDeleteSeparate: false, archive: "none", projectMerge: "none", cwdMerge: "none",
+  accountFilter: false, stats: "none", checkupItems: 0, pluginTab: "none", libraryInfoTab: "none",
+  writeDoubleGate: "none", readOnlyLibrary: "none", pageRegion: "none", relaunchOutcome: "none", backupChain: "none",
+};
+/** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
 export function libraryCapabilitiesFor(productId: string): LibraryCapabilities {
-  return LIBRARY_CAPABILITIES[productId] ?? DEFAULT_LIBRARY_CAPABILITIES;
+  return LIBRARY_CAPABILITIES[productId] ?? UNSUPPORTED_LIBRARY_CAPABILITIES;
 }
 // ===== 文案表（逐字保留旧页面口径，防单测/e2e 断言漂移；行号见每组注释） =====
 
@@ -195,6 +206,7 @@ export const LIBRARY_TEXTS = {
   // 左栏树 / 引导（L1337-1545）
   unlinkedGroup: "未关联文件夹", foreignGroup: "其他账号的项目", foreignMerge: "归并到当前账号", retry: "重试", loading: "正在读取库记录…", emptyNoDataTitle: "{lib}还没有对话数据。", emptyNoDataHint: "到环境页启动{lib}并在 TRAE 内登录一次，对话记录会自动出现在这里。", emptyNoDataAction: "去环境页启动",
   emptyNoAccountTitle: "{lib}尚未登记登录账号。", emptyNoAccountHint: "在环境页确认{lib}已登录账号；切换账号后记录仍会保留。", emptyNoAccountAction: "去环境页查看", loadFailure: "{lib}记录暂时无法读取，请稍后重试。", backToTree: "返回对话列表", searchPlaceholder: "搜索会话标题…", searchAria: "搜索会话标题",
+  unsupportedProduct: "该产品暂不支持历史库。", // FIX-13：未登记产品占位句（不冒充任一产品）
   busyShort: "处理中…", retryLaunch: "重试启动", refreshHistory: "刷新历史列表", emptyNoMatch: "没有匹配的会话", emptyNoSessions: "还没有对话记录", emptyArchived: "没有已归档的会话",
   // 底部固定区 / 批量栏 / 归档草稿条（L1680-1892）
   regionLibrary: "历史", regionSessions: "对话列表", regionViewer: "对话查看器", regionBatch: "批量操作", regionDraft: "待提交的归档设置", regionViewerTabs: "对话内容", archivedEntry: "已归档", cancel: "取消", select: "选择", previewReadonly: "选择模式：预览只读", viewerEmpty: "从左侧选择一个会话查看对话",

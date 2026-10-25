@@ -117,6 +117,8 @@ export interface CheckinView {
     readonly testId: string;
   } | null;
   readonly texts: CheckinTexts;
+  /** true = 产品未登记（FIX-13 / M-7）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
+  readonly unsupportedProduct?: true;
 }
 
 /** 空视图：数据未到位时的中性形态（标题保留，主体不出）。 */
@@ -160,9 +162,17 @@ const VIEW_TEXTS: Record<string, CheckinTexts> = {
   },
 };
 
-/** 按产品取通知文案（未登记产品回退首个登记项，与视图登记表同方向）。 */
+/** 未登记产品的页面占位句（FIX-13 / M-7）：一句说清「暂不支持」，不暗示任一产品能力。 */
+export const UNSUPPORTED_CHECKIN_TITLE = "该产品暂不支持签到。";
+/** 未登记产品的通知文案（FIX-13 / M-7 fail-closed）：无产品前缀，不冒充 TRAE / WB 任一展示名。 */
+export const UNSUPPORTED_CHECKIN_TEXTS: CheckinTexts = {
+  notificationPrefix: "", runSuccess: "操作已完成。",
+  runPartial: "部分操作未完成，请稍后重试。", runFailure: "操作未完成，请稍后重试。",
+};
+
+/** 按产品取通知文案（未登记产品给中性文案，不借任一产品的展示名）。 */
 export function checkinTextsFor(productId: string): CheckinTexts {
-  return VIEW_TEXTS[productId] ?? VIEW_TEXTS[CURRENT_PRODUCT_ID];
+  return VIEW_TEXTS[productId] ?? UNSUPPORTED_CHECKIN_TEXTS;
 }
 
 /** 页面渲染输入：勾选集与执行中由页面持有，视图由此求得（纯映射）。 */
@@ -254,15 +264,27 @@ export function autoFor(
   return input.autoOverride === undefined ? snapshotAuto : input.autoOverride;
 }
 
-const DEFAULT_BUILDER: ViewBuilder = VIEW_BUILDERS[CURRENT_PRODUCT_ID];
+/** 未登记产品的占位视图（FIX-13 / M-7 fail-closed）：无行、无动作、无默认勾选，只留一句「暂不支持」。 */
+export const UNSUPPORTED_VIEW: CheckinView = {
+  productId: "", title: "签到", statuses: [], error: null, rows: [],
+  columns: { selection: false, badge: false, meta: false, inlineAction: false }, listVariant: "plain",
+  actions: [], defaultSelection: [], pendingIds: [], empty: null, refresh: null,
+  texts: UNSUPPORTED_CHECKIN_TEXTS, unsupportedProduct: true,
+};
 
-/** 按产品解析签到视图模型（页面唯一的产品差异入口；快照未到位返回空视图）。 */
+/**
+ * 按产品解析签到视图模型（页面唯一的产品差异入口；快照未到位返回空视图）。
+ * FIX-13 / M-7 fail-closed：未登记产品一律占位视图——不再回退 TRAE builder
+ * （旧行为会把 TRAE 的签到行与批次动作套到未知产品上）。
+ */
 export function checkinViewFor(
   productId: string,
   snapshot: CheckinSnapshot | null,
   input: CheckinViewInput,
 ): CheckinView {
   if (snapshot === null) return { ...EMPTY_VIEW, productId };
+  const builder = VIEW_BUILDERS[productId];
+  if (builder === undefined) return { ...UNSUPPORTED_VIEW, productId };
   // 产品标识由登记表注入：builder 只描述差异，不自带第二份产品事实。
-  return (VIEW_BUILDERS[productId] ?? DEFAULT_BUILDER)(snapshot, input, productId);
+  return builder(snapshot, input, productId);
 }
