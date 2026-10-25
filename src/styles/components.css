@@ -475,6 +475,25 @@
   color: var(--danger);
 }
 
+/* FIX-19：绿 = 确认正常 / 成功（用户明确要求的四色语义）。
+   与 .slot-badge--ok 同色板（--ok / --ok-soft-bg / --ok-line / --ok-dot），
+   绿点实心表示「确认」，与 accent（靛蓝半透明点）区分开。 */
+.status-badge--ok {
+  gap: 5px;
+  border-color: var(--ok-line);
+  background: var(--ok-soft-bg);
+  color: var(--ok);
+}
+
+.status-badge--ok::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok-dot);
+  flex: none;
+}
+
 @media (max-width: 720px) {
   .btn {
     font-size: 14px;

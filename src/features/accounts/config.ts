@@ -6,8 +6,10 @@
 
 // ===== 视图模型（全字段只读） =====
 
-/** 色档：neutral=安静、warn=需处理、danger=失效、accent=当前/强调。 */
-export type AccountTone = "neutral" | "warn" | "danger" | "accent";
+/** 色档（FIX-19 四色语义）：ok=确认正常/成功、warn=需处理、danger=错误/失败、
+ *  neutral=未知/无信息量（保持灰）、accent=当前/强调。
+ *  原则：能一眼看出好坏的才上色，不确定态保持中性。 */
+export type AccountTone = "neutral" | "ok" | "warn" | "danger" | "accent";
 
 /** 徽章：TRAE 两槽位（签到槽 + 登录存档五态）/ WB 单槽（凭据三态）+ 归档标记。 */
 export interface AccountBadgeView { readonly text: string; readonly tone: AccountTone }

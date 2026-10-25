@@ -45,9 +45,10 @@ export function workbuddyRowTestIds(profileId: string, accountId: string): {
 }
 
 const CAPS = accountCapabilitiesFor("workbuddy");
-// 凭据槽枚举态 → 词与色档（词逐字抄 WorkBuddyPoolSlotBadge：绿=正常取 neutral，琥珀=warn，红=danger）。
+// 凭据槽枚举态 → 词与色档（FIX-19 四色语义；词逐字抄 WorkBuddyPoolSlotBadge）。
+// 绿(ok)=正常；琥珀(warn)=已过期/待确认（需处理）；红(danger)=需重登；灰(neutral)=未登录（未知态保持中性）。
 const POOL_SLOTS: Record<LoginSlotState, readonly [string, AccountTone]> = {
-  ok: ["正常", "neutral"], expired: ["已过期", "warn"], relogin: ["需重登", "danger"], pending: ["待确认", "warn"], signed_out: ["未登录", "neutral"],
+  ok: ["正常", "ok"], expired: ["已过期", "warn"], relogin: ["需重登", "danger"], pending: ["待确认", "warn"], signed_out: ["未登录", "neutral"],
 };
 /** 归档标记（旧 L426-433）：与凭据槽并列的独立标记，不占槽位。 */
 const ARCHIVED: AccountBadgeView = { text: "已归档", tone: "neutral" };

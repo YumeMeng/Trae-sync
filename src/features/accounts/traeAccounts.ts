@@ -54,10 +54,12 @@ export function traePoolFields(adapter: AccountSnapshot | undefined): Pick<TraeA
 export function traeRowFace(snapshot: TraeAccountsSnapshot): TraeRowFace {
   return snapshot.traePool !== null ? "pool" : snapshot.capability?.real_http_enabled === true ? "checkin" : "saved";
 }
-// 槽位枚举态 → 词与色档（词逐字抄 StatusBadges：绿=确认正常取 neutral，琥珀=warn，红=danger）。
+// 槽位枚举态 → 词与色档（FIX-19：词逐字抄 StatusBadges，色恢复四色语义）。
+// 绿(ok)=确认正常/成功；琥珀(warn)=需处理（待重试/已过期/待登录/未签）；
+// 红(danger)=失败/需重登；灰(neutral)=未知/不可领取/未刷新/未登录（不确定态保持中性）。
 const SLOTS: Record<string, readonly [string, AccountTone]> = {
-  checked_in: ["已签", "neutral"], unchecked: ["未签", "neutral"], failed: ["签到失败", "danger"], retry_pending: ["待重试", "warn"], not_eligible: ["不可领取", "neutral"],
-  not_refreshed: ["未刷新", "neutral"], ok: ["正常", "neutral"], expired: ["已过期", "warn"], relogin: ["需重登", "danger"], pending: ["待登录", "warn"], signed_out: ["未登录", "neutral"],
+  checked_in: ["已签", "ok"], unchecked: ["未签", "warn"], failed: ["签到失败", "danger"], retry_pending: ["待重试", "warn"], not_eligible: ["不可领取", "neutral"],
+  not_refreshed: ["未刷新", "neutral"], ok: ["正常", "ok"], expired: ["已过期", "warn"], relogin: ["需重登", "danger"], pending: ["待登录", "warn"], signed_out: ["未登录", "neutral"],
 };
 const slotBadge = (state: string): AccountBadgeView => ({ text: SLOTS[state][0], tone: SLOTS[state][1] });
 const CURRENT: AccountBadgeView = { text: "使用中", tone: "accent" };
@@ -116,8 +118,9 @@ function checkinRow(entry: CheckinOverviewEntryDto, snapshot: TraeAccountsSnapsh
 }
 /** 工具账号池行（旧 AdapterAccountCard L1210-1261）：单枚凭据徽章 + 工具账号选择（≠ 官方切号）。 */
 function poolRow(account: TraeCnAccountDto, snapshot: TraeAccountsSnapshot): AccountRowView {
-  const badge: AccountBadgeView = account.status === "active" ? { text: "登录有效", tone: "neutral" }
-    : account.status === "expired" ? { text: "登录已过期", tone: "danger" } : PENDING;
+  // FIX-19 语义色：active=绿（确认有效）、expired=琥珀（可续期，属需处理）、其余=灰（状态待验证）。
+  const badge: AccountBadgeView = account.status === "active" ? { text: "登录有效", tone: "ok" }
+    : account.status === "expired" ? { text: "登录已过期", tone: "warn" } : PENDING;
   return {
     id: account.profile_id, displayName: account.display_name, archived: false, metrics: [],
     // 工具账号选择 ≠ 官方切号：current 来自池内自有选择指针。

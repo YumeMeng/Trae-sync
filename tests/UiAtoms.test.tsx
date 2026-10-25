@@ -54,8 +54,9 @@ function expectStyled(classes: ReadonlyArray<string | undefined | null>) {
 }
 
 describe("ui 原子输出的类名必须在 CSS 中存在（FIX-6）", () => {
-  it("Badge 四态复用既有 status-badge 家族", () => {
-    const tones: BadgeTone[] = ["neutral", "warn", "danger", "accent"];
+  // FIX-19：增加 ok（绿）语义档；五档都必须落在既有 status-badge 家族里。
+  it("Badge 五档复用既有 status-badge 家族", () => {
+    const tones: BadgeTone[] = ["neutral", "ok", "warn", "danger", "accent"];
     for (const tone of tones) {
       const { unmount } = render(<Badge tone={tone}>待处理</Badge>);
       const badge = screen.getByText("待处理");
