@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { ArchiveDraftDto } from "../types/history";
 // 统一通知适配层（P11-1 切片②）：迁移/回退提示经 notify 发出。
 import { notify } from "../platform/notify";
+import { readArchiveDraft, saveArchiveDraft } from "../platform/library"; // FIX-17：库域命令封装，不直接 invoke
 
 /**
  * useArchiveDraft——归档草稿持久化 hook（P12-R2c，自 LibrarySessionsPanel 收敛）。
@@ -134,7 +134,7 @@ export function useArchiveDraft(
     void (async () => {
       let loaded: ArchiveDraft = EMPTY_ARCHIVE_DRAFT;
       try {
-        loaded = dtoToDraft(await invoke<ArchiveDraftDto>("get_archive_draft", { libraryId }));
+        loaded = dtoToDraft(await readArchiveDraft({ libraryId }));
       } catch {
         // 命令不可用按空草稿处理；后续写入失败仍会回退 localStorage。
       }
@@ -148,7 +148,7 @@ export function useArchiveDraft(
       const legacy = readLegacyDraft(libraryId);
       if (draftHasChanges(legacy)) {
         try {
-          await invoke("set_archive_draft", { libraryId, ...draftToDto(legacy) });
+          await saveArchiveDraft({ libraryId, ...draftToDto(legacy) });
           try {
             window.localStorage.removeItem(archiveDraftStorageKey(libraryId));
           } catch {
@@ -178,7 +178,7 @@ export function useArchiveDraft(
     let cancelled = false;
     void (async () => {
       try {
-        await invoke("set_archive_draft", { libraryId, ...draftToDto(draft) });
+        await saveArchiveDraft({ libraryId, ...draftToDto(draft) });
         // 后端写入成功：localStorage 至多是迁移残留，统一清理。
         try {
           window.localStorage.removeItem(archiveDraftStorageKey(libraryId));

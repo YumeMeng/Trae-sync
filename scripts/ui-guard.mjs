@@ -72,8 +72,9 @@ const PATTERN_DIRS = ["src/app", "src/features"];
 // invoke 规则扫描范围（FIX-9 / Standards M-13）：组件与壳层同样不得直接 invoke。
 // 旧扫描域只有 app/ + features/，src/components 与根 src/App.tsx 是盲区——
 // 散落的直接调用因此长期逃过检查（App.tsx 读工作台状态、切号弹层强制重置、
-// 设备面板列表/退出/官方文档入口）。
-const INVOKE_DIRS = ["src/app", "src/features", "src/components"];
+// 设备面板列表/退出/官方文档入口）。FIX-17 再补 src/hooks 与 src/utils：
+// useArchiveDraft 长期直接 invoke(set_archive_draft)，绕过了 platform/library 封装。
+const INVOKE_DIRS = ["src/app", "src/features", "src/components", "src/hooks", "src/utils"];
 // 目录之外的单文件入口（根 App.tsx）单独计入扫描域。
 const INVOKE_ENTRY_FILES = ["src/App.tsx"];
 // invoke 白名单：platform/ 是唯一允许 invoke 的层（宪章 §4.4），src/types 是
