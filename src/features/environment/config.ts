@@ -1,8 +1,10 @@
 /**
- * 环境页视图模型 / 能力表 / 文案表（P4d-2）：纯类型与声明式配置，零 UI、零 JSX、零 invoke、零 import。
+ * 环境页视图模型 / 能力表 / 文案表（P4d-2）：纯类型与声明式配置，零 UI、零 JSX、零 invoke、零本地 import
+ * （FIX-15a 后仅从 utils/format 转出纯函数 fillTemplate）。
  * builder（traeEnvironment / workbuddyEnvironment，P4d-3/4）产出 EnvironmentView；页面只读本文件、不判断 productId。
  * 文案逐字沿用旧页面（tests/EnvironmentPage 38 例 + 61 个 env-* 锚点锁定）。行号缩写：L = EnvironmentPage.tsx，
  * WB = WorkBuddyEnvironmentPage.tsx；每组文案的行号按声明顺序列在组注释里，占位符统一 {name}，由 builder 填充。
+ * FIX-15a：文案占位符填充改用 utils/format 的 fillTemplate（唯一实现），本文件仅再导出 fillEnvText 这个页内别名。
  */
 
 // ===== 视图模型（全字段只读） =====
@@ -196,9 +198,8 @@ export const ENV_TEXTS = {
   wbMultiTitle: "多实例环境管理适配中", wbMultiText: "WorkBuddy 的多实例（--user-data-dir）可行性待实验票结论，实验通过前此处保持诚实说明。单实例客户端状态已在上方卡片呈现。", wbHealthFailure: "WorkBuddy：健康检测未完成——{reason}", wbNotifyPrefix: "WorkBuddy：", wbHealthRetry: "请稍后重试。",
 } as const;
 
-/** 文案占位符填充（builder 与本页弹层共用）：缺键保留原样，不吞占位符。 */
-export const fillEnvText = (template: string, values: Readonly<Record<string, string | number>>): string =>
-  template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
+/** 文案占位符填充（builder 与本页弹层共用）：缺键保留原样，不吞占位符。实现并入 utils/format（FIX-15a）。 */
+export { fillTemplate as fillEnvText } from "../../utils/format";
 
 /** 文案键类型（builder 取文案时获得字面量补全）。 */
 export type EnvTextKey = keyof typeof ENV_TEXTS;

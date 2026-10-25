@@ -1,10 +1,10 @@
 import type { OverviewSnapshot } from "../../platform/overview";
 import type { CheckinOverviewEntryDto } from "../../types/account_switch";
 import type { WorkspaceStateDto } from "../../types/workspace";
+import { formatCredits } from "../../utils/format";
 import {
   ACCOUNTS_ACTION,
   EMPTY_VIEW,
-  formatCredits,
   formatLastActive,
   type OverviewAction,
   type OverviewEvidence,

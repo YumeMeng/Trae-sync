@@ -7,6 +7,7 @@ import type { AccountSnapshot } from "../../platform/accountAdapter";
 import type { AccountProfileDto, CheckinCapabilityDto, CheckinOverviewEntryDto, TraeInstanceStateDto } from "../../types/account_switch";
 import type { TraeCnAccountDto } from "../../types/product";
 import { displayMobile, effectiveDisplayName } from "../../utils/accountDisplay";
+import { formatCredits } from "../../utils/format";
 import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountBadgeView, type AccountMetricView, type AccountRowView, type AccountsEmptyView, type AccountsFiltersView, type AccountsOptionView, type AccountsView, type AccountTone } from "./config";
 
 /** 行数据面（旧 L931-933 优先级）：checkin=真实总览 / pool=工具账号池 / saved=fixture 回退。 */
@@ -94,17 +95,12 @@ const fmtDateTime = (value: string | null): string => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "时间不可用" : new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
 };
-/** 额度数值（旧 L1503-1506）：保留 1 位小数，整数不带小数点。 */
-const fmtCredits = (value: number): string => {
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-};
 /** 列表侧栏凭据剩余时间（旧 L1516-1522）：不足一天仍显示 1 天。 */
 const tokenRemaining = (expiresAt: number | null, now: number): string => expiresAt == null ? "登录凭据有效期未知" : expiresAt <= now ? "登录凭据已过期" : `登录凭据剩余 ${Math.ceil((expiresAt - now) / 86400)} 天`;
 /** 真实模式行（旧 AccountCard L1263-1388）：签到槽在前、登录槽在后、使用中垫底；额度指标；切号动作。 */
 function checkinRow(entry: CheckinOverviewEntryDto, snapshot: TraeAccountsSnapshot): AccountRowView {
   const now = snapshot.nowUnixSeconds, current = snapshot.observedProfileId === entry.profile_id;
-  const credits: AccountMetricView = { label: "模型积分", value: entry.usage_remaining_credits != null ? fmtCredits(entry.usage_remaining_credits) : "未查询", tone: "neutral" };
+  const credits: AccountMetricView = { label: "模型积分", value: entry.usage_remaining_credits != null ? formatCredits(entry.usage_remaining_credits) : "未查询", tone: "neutral" };
   return {
     id: entry.profile_id, displayName: effectiveDisplayName(entry), archived: false,
     // 行「使用中」= 本次实测到的官方登录身份；页面据此给不可见锚点，不重复渲染徽章。

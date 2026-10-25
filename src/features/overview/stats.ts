@@ -114,12 +114,6 @@ export function formatLastActive(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleDateString();
 }
 
-/** 积分合计：保留 1 位小数（与账号页同口径）。 */
-export function formatCredits(value: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-}
-
 // ===== 产品登记表（声明式：键是产品协议值，值是视图 builder） =====
 
 type ViewBuilder = (

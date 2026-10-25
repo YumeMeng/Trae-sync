@@ -1,10 +1,13 @@
 /**
  * 设置页视图模型 / 能力表 / 文案表（P4f-1）：纯类型与声明式配置——零 UI、零 JSX、零 invoke、零 import
- * （含零 import features）。builder（P4f-2）产出 SettingsView；页面只读本文件与能力表，不判断 productId。
+ * （含零 import features；FIX-15a 后仅 import utils/format 的纯函数 fillTemplate）。builder（P4f-2）产出 SettingsView；
+ * 页面只读本文件与能力表，不判断 productId。
  * 文案逐字沿用旧实现（SettingsPanel 20 例 + WorkBuddyPages 设置 3 例 + 备份段 4 例锁定）；行号缩写
  * L=settings/TraeSettingsVariant.tsx、WB=WorkBuddyBackupSection.tsx、WBA=WorkBuddyAutoCheckinSettings.tsx、
  * CARD=shared/checkin/AutoCheckinSettingsCard.tsx。占位符统一 {name}，由 fillSettingsText 填充。
  */
+
+import { fillTemplate } from "../../utils/format";
 
 // ===== 视图模型（全字段只读） =====
 
@@ -192,9 +195,8 @@ export const SETTINGS_TEXTS = {
   wbLoadErrorTitle: "无法读取备份链", wbLoadErrorFallback: "备份链暂时不可读取，请稍后重试。", retry: "重新读取",
 } as const;
 
-/** 文案占位符填充（builder 与弹层共用）：缺键保留原样，不吞占位符。 */
-export const fillSettingsText = (template: string, values: Readonly<Record<string, string | number>>): string =>
-  template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
+/** 文案占位符填充（builder 与弹层共用）：缺键保留原样，不吞占位符。实现并入 utils/format（FIX-15a），此处仅保留本页导出名。 */
+export const fillSettingsText = fillTemplate;
 
 /** 文案键类型（builder 取文案时获得字面量补全）。 */
 export type SettingsTextKey = keyof typeof SETTINGS_TEXTS;

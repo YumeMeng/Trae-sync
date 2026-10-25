@@ -237,11 +237,8 @@ export function formatShortDate(value: string): string {
   }).format(date);
 }
 
-/** 额度数值格式化：保留 1 位小数（与账号页同口径）。 */
-export function formatCreditsValue(value: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-}
+/** 额度数值格式化：保留 1 位小数（与账号页同口径）——实现已并入 utils/format（FIX-15a）。 */
+export { formatCredits as formatCreditsValue } from "../../utils/format";
 
 // ===== 产品登记表（声明式：键是产品协议值，值是视图 builder） =====
 

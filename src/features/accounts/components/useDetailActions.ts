@@ -1,6 +1,7 @@
 import { createElement, useCallback, useRef, useState, type ReactNode } from "react";
 import { ConfirmDialog } from "../../../components/shared/ConfirmDialog";
 import { notify } from "../../../platform/notify";
+import { formatCredits } from "../../../utils/format";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
 import { ACCOUNT_TEXTS } from "../config";
 import type {
@@ -45,12 +46,6 @@ export interface DetailActionsResult {
   /** 危险区动作的确认文案（逐字旧实现）；null = 沿用危险区 hint。 */
   readonly dangerConfirm: (actionId: string) => DetailConfirmCopy | null;
 }
-
-/** 额度格式化：保留 1 位小数，整数不带小数点（旧 AccountDetail L572-576 同口径）。 */
-const formatCredits = (value: number): string => {
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-};
 
 export function useDetailActions(input: DetailActionsInput): DetailActionsResult {
   const inputRef = useRef(input);

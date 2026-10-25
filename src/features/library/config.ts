@@ -3,6 +3,7 @@
  * builder（traeLibrary / workbuddyLibrary，P4e-4）产出 LibraryView；页面只读本文件、不判断 productId。能力字段照
  * .scratch/cmdr/P4e-design.md §2 的 18 行 A/B/C（A=缺失、B=表现不同、C=一致）。文案逐字沿用旧页面（54 例 + 45 个 testid），
  * 行号缩写：L=LibrarySessionsPanel、D=MasterLibraryDetail、WB=WorkBuddyLibraryPage、P=PluginWorkbench、V=MasterVerificationPanel。
+ * FIX-15a：文案占位符填充改用 utils/format 的 fillTemplate（唯一实现），本文件不再有本地 import。
  */
 // ===== 视图模型（全字段只读） =====
 /** 色档：neutral=安静、ok=正常、warn=需处理、danger=失效、accent=当前/强调。 */
@@ -274,8 +275,8 @@ export const LIBRARY_TEXTS = {
   verifyBackupMissing: "所选备份文件已不存在（可能已被清理），请换一个基准。", verifyReadFailed: "备份或主库暂时无法读取，稍后重新校验即可。", verifyNoData: "主库还没有数据，暂时没有可对比的内容。", verifyMissingItem: "「{title}」还在备份中（{messages} 条消息），当前主库里没有。", verifyRestoreHint: "如需找回：先关闭 TRAE，到备份目录把所选备份内的文件复制回原位覆盖，再重新启动；或保留现状继续使用（丢失候选只提示，不会自动改动任何数据）。",
   verifyLoadFailure: "备份对比暂时无法执行，请稍后重试。", verifyUnnamedSession: "未命名会话",
 } as const;
-/** 文案占位符填充（builder 与弹层共用）：缺键保留原样，不吞占位符。 */
-export const fillLibraryText = (template: string, values: Readonly<Record<string, string | number>>): string => template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
+/** 文案占位符填充（builder 与弹层共用）：缺键保留原样，不吞占位符。实现并入 utils/format（FIX-15a），此处仅保留本页导出名。 */
+export { fillTemplate as fillLibraryText } from "../../utils/format";
 /** 文案键类型（builder 取文案时获得字面量补全）。 */
 export type LibraryTextKey = keyof typeof LIBRARY_TEXTS;
 

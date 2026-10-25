@@ -1,7 +1,7 @@
 import type { OverviewSnapshot } from "../../platform/overview";
+import { formatCredits } from "../../utils/format";
 import {
   EMPTY_VIEW,
-  formatCredits,
   type OverviewAction,
   type OverviewStat,
   type OverviewStatGroup,

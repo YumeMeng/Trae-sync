@@ -6,6 +6,7 @@ import type { AccountView } from "../../platform/accountAdapter";
 import type { CheckinOverviewEntryDto, TraeInstanceStateDto } from "../../types/account_switch";
 import type { WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto } from "../../types/product";
 import { displayMobile, effectiveDisplayName, workbuddyDisplayName } from "../../utils/accountDisplay";
+import { formatCredits } from "../../utils/format";
 import { safeUiErrorMessage } from "../../utils/safeUiError";
 import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountCapabilities, type AccountDetailFieldView, type AccountRowView, type DetailActionView, type DetailFieldView, type DetailSectionView, type DetailViewModel } from "./config";
 /** TRAE 数据面：checkin=真实总览（旧 AccountDetail）/ pool=适配器池（旧 AdapterAccountDetail）。 */
@@ -34,7 +35,6 @@ const maybe = (on: boolean, section: DetailSectionView): DetailSectionView[] => 
 const fmtDate = (at: Date): string => new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
 const fmtDateTime = (v: string | null): string => (!v || Number.isNaN(new Date(v).getTime()) ? "未知" : fmtDate(new Date(v))); // 空/不可读一律「未知」
 const fmtUnixTime = (unixSeconds: number): string => (unixSeconds ? new Date(unixSeconds * 1000).toLocaleString(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "未知");
-const fmtCredits = (value: number): string => (Number.isInteger(Math.round(value * 10) / 10) ? String(Math.round(value * 10) / 10) : (Math.round(value * 10) / 10).toFixed(1)); // 保留 1 位小数，整数不带小数点
 const traeExpiry = (expiresAt: number | null, refresh: boolean, now: number): string => expiresAt === null ? "未能读取" : expiresAt <= now ? "已过期" : `${refresh ? "刷新" : "访问"}令牌剩 ${Math.ceil((expiresAt - now) / 86400)} 天（至 ${fmtDate(new Date(expiresAt * 1000))}）`;
 const wbExpiry = (expiresAt: number, now: number): string => (!expiresAt ? "有效期未知（档案未采集）" : expiresAt <= now ? "已过期" : `剩 ${Math.ceil((expiresAt - now) / 86400)} 天（至 ${fmtDate(new Date(expiresAt * 1000))}）`);
 const adapterTime = (value: string | null): string => (!value ? "尚未验证" : Number.isNaN(new Date(value).getTime()) ? "时间不可用" : fmtDate(new Date(value)));
@@ -60,7 +60,7 @@ function traeCheckinDetail(caps: AccountCapabilities, snapshot: Extract<TraeDeta
   const { entry, loginState, currentAccountStatus: current, nowUnixSeconds: now } = snapshot;
   const checkedIn = entry.checked_in === true, failed = entry.refresh_error_code !== null;
   // 额度与刷新状态（旧 L368-386）：未查询给动作提示；失败态旧实现用琥珀 + 悬浮说明。
-  const usage = entry.usage_remaining_credits == null ? "未查询（点击下方“刷新额度”）" : `${fmtCredits(entry.usage_remaining_credits)}${entry.usage_cached_at ? `（${fmtDateTime(entry.usage_cached_at)} 更新）` : ""}`;
+  const usage = entry.usage_remaining_credits == null ? "未查询（点击下方“刷新额度”）" : `${formatCredits(entry.usage_remaining_credits)}${entry.usage_cached_at ? `（${fmtDateTime(entry.usage_cached_at)} 更新）` : ""}`;
   const refresh = failed ? `失败：${safeUiErrorMessage(entry.refresh_error_code ?? "", "原因未知，请稍后重试。")}` : entry.usage_cached_at ? `正常（${fmtDateTime(entry.usage_cached_at)}）` : "尚未刷新";
   // 基础信息（旧 L257-402，顺序逐字保留）：备注名/登录状态/当前账号/最近验证/手机号/额度/刷新状态/今日签到/添加时间/设备尾号。
   // 行内编辑字段（P4c-6b-2e-2）：草稿/占位/长度逐字沿用旧实现（AccountDetail L265-288 / L334-350）。
