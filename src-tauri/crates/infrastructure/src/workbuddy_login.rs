@@ -34,6 +34,7 @@ use crate::checkin_login::{LoginAcceptance, LoginAttemptControl};
 use crate::oauth_login_protocol::{LoginFlowError, OAuthLoginProtocol};
 use crate::workbuddy_capture::load_device_id;
 use crate::workbuddy_login_credential::{WorkBuddyLoginRecord, WorkBuddyLoginStore};
+use crate::workbuddy_refresh_guard;
 
 /// WorkBuddy 认证 API origin（daemon 日志实测：全部 `https://www.workbuddy.cn`）。
 pub const WB_AUTH_API_ORIGIN: &str = "https://www.workbuddy.cn";
@@ -735,6 +736,10 @@ impl OAuthLoginProtocol for WorkBuddyLoginProtocol {
         // 登录 = 整代次原子替换为最新（与既有捕获路线幂等语义一致）。
         let store = WorkBuddyLoginStore::new(&self.login_root);
         let saved = store.save(&record);
+        // P0-3：重新登录成功 = 凭据链已换新 → 清除该账号的失效链熔断。
+        // 落盘失败也清除（登录事实成立，新 token 在容器写入失败前已在内存取到；
+        // 不清除会让用户重新登录后仍被旧指纹短路，属明确的反向风险）。
+        workbuddy_refresh_guard::clear_circuit(&record.account_id);
         let acceptance = match saved {
             Ok(()) => LoginAcceptance {
                 passed: true,
@@ -1182,6 +1187,33 @@ mod tests {
         );
         // domain 缺省回退 API origin authority。
         assert_eq!(loaded.domain, "www.workbuddy.cn");
+    }
+
+    /// P0-3：重新登录成功（首登验收落盘）= 该账号失效链熔断被清除。
+    #[test]
+    fn acceptance_clears_refresh_circuit_for_relogged_account() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let root = tempdir().expect("tempdir");
+        let (http, _requests) = FakeHttp::new(Vec::new());
+        let protocol = WorkBuddyLoginProtocol::new(
+            root.path().to_path_buf(),
+            "2db49f20-2b3f-4761-ab53-9d213f361a5b".to_string(),
+            Box::new(http),
+        );
+        let uid = "89b16d6b-0549-4e1e-8ced-918b5c8152ae";
+        // 模拟「上一次刷新被服务端作废」留下的熔断指纹。
+        crate::workbuddy_refresh_guard::mark_circuit_open(uid, "dead-refresh-jwt");
+        assert!(crate::workbuddy_refresh_guard::is_circuit_open(uid, "dead-refresh-jwt"));
+        protocol
+            .first_login_acceptance(ready_credentials(), 1_800_000_000)
+            .expect("accepted");
+        assert_eq!(
+            crate::workbuddy_refresh_guard::circuit_state(uid),
+            None,
+            "重新登录成功 → 熔断清除"
+        );
+        assert!(!crate::workbuddy_refresh_guard::is_circuit_open(uid, "dead-refresh-jwt"));
     }
 
     #[test]

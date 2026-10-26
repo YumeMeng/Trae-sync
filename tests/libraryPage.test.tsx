@@ -62,8 +62,8 @@ function wbRoutes(groups: () => unknown = () => WB_GROUPS) {
       { index: 1, kind: "message", role: "assistant", timestamp_unix_ms: 1760000001000, text: "你好，有什么可以帮你？" }] }));
   mockRoute("get_workbuddy_library_checkup", () => ({ orphan_body_files: ["a.jsonl"], missing_body_count: 1, missing_body_samples: ["s-9"], soft_deleted_session_count: 0, foreign_dirs: [], cwd_merge_candidates: [["d--work-proj-a", "d--work-proj-a-v2"]] }));
   mockRoute("delete_workbuddy_sessions", () => ({ deleted_sessions: 1, skipped_ids: 0, tail: { restarted: true, process_count_after_restart: 1 } }));
-  mockRoute("purge_workbuddy_sessions", () => ({ purged_sessions: 1, removed_body_files: 1, missing_body_files: 0, failed_body_files: [], backup_path: "C:\\backup\\wb", tail: { restarted: true, process_count_after_restart: 1 } }));
-  mockRoute("merge_workbuddy_cwd_projects", () => ({ moved_sessions: 2, moved_body_files: 2, missing_body_files: 0, conflict_body_files: 0, tail: { restarted: true, process_count_after_restart: 1 } }));
+  mockRoute("purge_workbuddy_sessions", () => ({ purged_sessions: 1, removed_body_files: 1, missing_body_files: 0, failed_body_files: [], backup_path: "C:\\backup\\wb\\purge-safety\\workbuddy-data-1", backup_scope: "purge_safety", tail: { restarted: true, process_count_after_restart: 1 } }));
+  mockRoute("merge_workbuddy_cwd_projects", () => ({ moved_sessions: 2, moved_body_files: 2, missing_body_files: 0, conflict_body_files: 0, canonical_cwd: "D:\\work\\proj-a", tail: { restarted: true, process_count_after_restart: 1 } }));
 }
 const argsOf = (cmd: string): any => mockCoreInvoke.mock.calls.filter((c) => c[0] === cmd).at(-1)?.[1];
 const called = (cmd: string): boolean => mockCoreInvoke.mock.calls.some((c) => c[0] === cmd);
@@ -267,14 +267,14 @@ describe("库页（WorkBuddy）：分组树 / 统计 / 过滤 / 两条删除链 
     await waitFor(() => expect(argsOf("delete_workbuddy_sessions")).toEqual({ sessionIds: ["s-1"], userId: "uid-1" }));
     expect(called("purge_workbuddy_sessions")).toBe(false);
   });
-  it("彻底删除：另一层独立确认（决策 7）并列明滚动备份前置 → purge_workbuddy_sessions", async () => {
+  it("彻底删除：另一层独立确认（决策 7）并列明独立保留的安全备份前置 → purge_workbuddy_sessions", async () => {
     wbRoutes(); renderWb();
     await screen.findByTestId("workbuddy-library-groups");
     await filterTo("uid-1");
     fireEvent.click(screen.getByTestId("workbuddy-library-select-s-1"));
     fireEvent.click(screen.getByTestId("workbuddy-library-purge"));
     const dialog = await screen.findByTestId("workbuddy-library-purge-confirm");
-    expect(dialog).toHaveTextContent("滚动备份"); expect(dialog).toHaveTextContent("备份失败则整单拒绝"); expect(screen.queryByTestId("workbuddy-library-soft-delete-confirm")).not.toBeInTheDocument();
+    expect(dialog).toHaveTextContent("独立保留的安全备份"); expect(dialog).toHaveTextContent("不占用你的备份链"); expect(dialog).toHaveTextContent("备份失败则整单拒绝"); expect(screen.queryByTestId("workbuddy-library-soft-delete-confirm")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("workbuddy-library-purge-confirm-confirm"));
     await waitFor(() => expect(argsOf("purge_workbuddy_sessions")).toEqual({ sessionIds: ["s-1"], userId: "uid-1" }));
     expect(called("delete_workbuddy_sessions")).toBe(false);
@@ -285,6 +285,8 @@ describe("库页（WorkBuddy）：分组树 / 统计 / 过滤 / 两条删除链 
     expect(await screen.findByTestId("workbuddy-library-merge-confirm")).toHaveTextContent("d--work-proj-a-v2");
     fireEvent.click(screen.getByTestId("workbuddy-library-merge-confirm-confirm"));
     await waitFor(() => expect(argsOf("merge_workbuddy_cwd_projects")).toEqual({ canonicalCwd: "d--work-proj-a", variantCwds: ["d--work-proj-a-v2"] }));
+    // 回执的项目名取后端解析后的真实 cwd（候选组给的是转义目录名，不展示给用户）。
+    await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith("已归并 2 条会话到 D:\\work\\proj-a（正文迁移 2 份），已重启客户端。"));
   });
   it("会话消息：点本地行出行内时间线；cloud 行只读不可选", async () => {
     wbRoutes(); renderWb();

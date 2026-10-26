@@ -172,4 +172,17 @@ describe("读取授权失效错误映射", () => {
     // 后端登录失败以稳定错误码字符串返回，不含 Token 或回调正文。
     expect(safeUiErrorMessage(code, "fallback")).toBe(message);
   });
+
+  // P0-3：refresh 失效链熔断（自动刷新已停止）与普通刷新失败必须区分——
+  // 前者引导重新登录，后者只是稍后重试。
+  it.each([
+    "workbuddy_refresh_circuit_open",
+    "workbuddy_checkin_refresh_circuit_open",
+    "workbuddy_pool_record_missing:workbuddy_refresh_circuit_open",
+  ])("熔断错误 %s 引导重新登录且不与普通刷新失败混淆", (code) => {
+    const message = safeUiErrorMessage(code, "fallback");
+    expect(message).toContain("自动刷新已暂停");
+    expect(message).toContain("重新登录");
+    expect(message).not.toBe(safeUiErrorMessage("workbuddy_refresh_request_failed", "fallback"));
+  });
 });

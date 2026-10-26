@@ -950,6 +950,8 @@ fn map_pool_error(error: &WorkBuddyPoolError) -> String {
             "workbuddy_auto_checkin_account_missing".to_string()
         }
         WorkBuddyPoolError::RefreshRejected => "workbuddy_checkin_refresh_rejected".to_string(),
+        // P0-3 失效链熔断：凭据链已被服务端作废且不再自动重试，引导重新登录/保存。
+        WorkBuddyPoolError::CircuitOpen => "workbuddy_checkin_refresh_circuit_open".to_string(),
         WorkBuddyPoolError::RequestFailed | WorkBuddyPoolError::ResponseInvalid => {
             "workbuddy_checkin_request_failed".to_string()
         }

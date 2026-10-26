@@ -38,6 +38,7 @@ use crate::workbuddy_credential::{
     decrypt_session_tokens, WorkBuddySessionSnapshot,
 };
 use crate::workbuddy_login_credential::{WorkBuddyLoginRecord, WorkBuddyLoginStore};
+use crate::workbuddy_refresh_guard;
 
 /// 签到凭据上下文（明文 token 只在内存流转，调用方禁止落盘/写日志）。
 #[derive(Debug, Clone)]
@@ -486,6 +487,9 @@ pub enum WorkBuddyPoolError {
     RecordMissing,
     /// refreshToken 已被服务端轮换/吊销（刷新拒绝）——需重新捕获。
     RefreshRejected,
+    /// P0-3 失效链熔断：该账号的 refreshToken 已被服务端作废（401/invalid_grant/
+    /// 12153），在凭据换新（重新登录/重新捕获）前**不再自动重试**（零 HTTP 短路）。
+    CircuitOpen,
     /// 网络/服务端错误。
     RequestFailed,
     /// 刷新响应形态不符（含 code!=0 的非拒绝业务码）。
@@ -500,6 +504,7 @@ impl WorkBuddyPoolError {
             Self::PoolEmpty => "workbuddy_pool_empty",
             Self::RecordMissing => "workbuddy_pool_record_missing",
             Self::RefreshRejected => "workbuddy_refresh_rejected",
+            Self::CircuitOpen => "workbuddy_refresh_circuit_open",
             Self::RequestFailed => "workbuddy_refresh_request_failed",
             Self::ResponseInvalid => "workbuddy_refresh_response_invalid",
             Self::StoreIo => "workbuddy_pool_store_io",
@@ -531,6 +536,79 @@ struct RefreshData {
     domain: Option<String>,
 }
 
+/// 刷新被拒的业务码：会话已失效（P0-3 熔断口径之一；401/invalid_grant 同列）。
+pub const WB_REFRESH_CODE_SESSION_INVALID: i64 = 12153;
+
+/// 刷新失效判定（纯函数，单测口径；P0-3 熔断的唯一触发口径）：
+/// HTTP 401/403、正文含 `invalid_grant`、信封 `code=12153`（会话已失效）
+/// 三者都表示**这条 refreshToken 已被服务端作废**——只有这类失败才熔断；
+/// 429/5xx/网络错误不熔断（可重试）。
+pub fn refresh_failure_is_auth_invalid(http_status: u16, body: &str) -> bool {
+    if http_status == 401 || http_status == 403 {
+        return true;
+    }
+    if body.to_ascii_lowercase().contains("invalid_grant") {
+        return true;
+    }
+    serde_json::from_str::<RefreshEnvelope>(body)
+        .ok()
+        .and_then(|envelope| envelope.code)
+        == Some(WB_REFRESH_CODE_SESSION_INVALID)
+}
+
+/// 一次成功刷新的产物（新对 + 有效期 + 会话元数据；明文 token 只在内存流转）。
+#[derive(Debug, Clone)]
+pub struct WorkBuddyRefreshGrant {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub access_expires_at_unix_seconds: u64,
+    pub refresh_expires_at_unix_seconds: u64,
+    pub session_state: Option<String>,
+    pub domain: String,
+}
+
+/// 刷新端点 seam（P0-3 单测口径：可注入假传输层，计数 HTTP 次数、离线固化
+/// 401/invalid_grant/12153 语义；生产实现见 [`ReqwestRefreshTransport`]）。
+pub trait WorkBuddyRefreshTransport: Send + Sync {
+    /// 用给定 refreshToken 换新对。拒绝（token 已废）必须返回
+    /// [`WorkBuddyPoolError::RefreshRejected`]——熔断的唯一触发口径。
+    fn refresh(
+        &self,
+        domain: &str,
+        refresh_token: &str,
+    ) -> Result<WorkBuddyRefreshGrant, WorkBuddyPoolError>;
+}
+
+/// 生产刷新传输层（reqwest blocking；协议形状见 [`call_refresh_endpoint`]）。
+pub struct ReqwestRefreshTransport<'a> {
+    http: &'a reqwest::blocking::Client,
+}
+
+impl<'a> ReqwestRefreshTransport<'a> {
+    pub fn new(http: &'a reqwest::blocking::Client) -> Self {
+        Self { http }
+    }
+}
+
+impl WorkBuddyRefreshTransport for ReqwestRefreshTransport<'_> {
+    fn refresh(
+        &self,
+        domain: &str,
+        refresh_token: &str,
+    ) -> Result<WorkBuddyRefreshGrant, WorkBuddyPoolError> {
+        let (access_token, refresh_token, access_expires_at, refresh_expires_at, session_state, domain) =
+            call_refresh_endpoint(self.http, domain, refresh_token)?;
+        Ok(WorkBuddyRefreshGrant {
+            access_token,
+            refresh_token,
+            access_expires_at_unix_seconds: access_expires_at,
+            refresh_expires_at_unix_seconds: refresh_expires_at,
+            session_state,
+            domain,
+        })
+    }
+}
+
 /// 调用刷新端点（协议定案：空 body + X-Domain/X-Refresh-Token/
 /// X-Auth-Refresh-Source 三头；spec 8.8。**轮换型：成功即作废传入的
 /// refreshToken，调用方必须立即持久化响应中的新对**）。
@@ -552,8 +630,9 @@ fn call_refresh_endpoint(
         .map_err(|_| WorkBuddyPoolError::RequestFailed)?;
     let http_status = response.status().as_u16();
     let body = response.text().map_err(|_| WorkBuddyPoolError::RequestFailed)?;
-    // 401/403 = refreshToken 已失效（被更新对轮换/服务端吊销）。
-    if http_status == 401 || http_status == 403 {
+    // 401/403 / invalid_grant / code=12153 = refreshToken 已失效（被更新对
+    // 轮换/服务端吊销；P0-3 熔断口径统一走纯函数判定）。
+    if refresh_failure_is_auth_invalid(http_status, &body) {
         return Err(WorkBuddyPoolError::RefreshRejected);
     }
     if !(200..300).contains(&http_status) {
@@ -666,8 +745,30 @@ fn should_skip_renewal(access_expires_in_secs: u64, force: bool) -> bool {
 /// 续期内核（按记录；access 充裕跳过不轮换，临近过期刷新 + 原子写回）。
 /// `force`：P19.1 强制刷新（忽略阈值——401 兜底重试链用；轮换副作用
 /// 不变：新对原子写回，旧对即作废）。
+///
+/// **P0-3 护栏（顺序不可颠倒）**：
+/// 1) 熔断判定在最前（零 HTTP、零容器读）：该账号的 refreshToken 已被服务端
+///    作废时直接短路返回 [`WorkBuddyPoolError::CircuitOpen`]；
+/// 2) 单飞合并：以 account_id 为键，同一账号并发刷新只执行一次真刷新，后到者
+///    等待并共享同一结果（轮换型 token 的并发第二发必然 invalid_grant）；
+/// 3) 飞行内重读容器再判定：并发窗口内前一次飞行可能已换新对/已置熔断，
+///    重读后按最新代次决策（新对充裕 → Skipped，新对已废 → 零 HTTP 短路）；
+/// 4) 刷新被拒（401/403/invalid_grant/12153）→ 记录失效指纹（熔断）。
 fn renew_record(
     http: &reqwest::blocking::Client,
+    store: &WorkBuddyLoginStore,
+    record: &mut WorkBuddyLoginRecord,
+    now_unix: u64,
+    force: bool,
+) -> Result<WorkBuddyRenewalOutcome, WorkBuddyPoolError> {
+    let transport = ReqwestRefreshTransport::new(http);
+    renew_record_with(&transport, store, record, now_unix, force)
+}
+
+/// 续期内核（传输层注入版）：生产经 [`renew_record`] 传 reqwest 实现；单测注入
+/// 计数假传输层——并发「HTTP 只一次」与熔断「零 HTTP」的证据来源。
+fn renew_record_with(
+    transport: &dyn WorkBuddyRefreshTransport,
     store: &WorkBuddyLoginStore,
     record: &mut WorkBuddyLoginRecord,
     now_unix: u64,
@@ -681,14 +782,68 @@ fn renew_record(
             access_expires_in_secs: access_expires_in,
         });
     }
+    // P0-3 ①：失效链熔断（零 HTTP 短路——不再反复打已废 token）。
+    if workbuddy_refresh_guard::is_circuit_open(&record.account_id, &record.refresh_token) {
+        return Err(WorkBuddyPoolError::CircuitOpen);
+    }
+    // P0-3 ②：单飞合并（同一账号并发刷新只执行一次，后到者共享结果）。
+    let account_key = record.account_id.clone();
+    let profile_id = record.profile_id.clone();
+    let mut execute = || {
+        renew_record_flight(transport, store, &profile_id, &account_key, now_unix, force)
+    };
+    let outcome = workbuddy_refresh_guard::single_flight(&account_key, &mut execute)?;
+    // 调用方记录回填容器最新代次（领导者/等待者口径一致；新对已原子写回）。
+    *record = load_pool_record(store, &profile_id)?;
+    Ok(outcome)
+}
 
-    let (new_access, new_refresh, access_expires_at, refresh_expires_at, session_state, domain) =
-        call_refresh_endpoint(http, &record.domain, &record.refresh_token)?;
+/// 单飞飞行体：**只有领导者线程执行**。先重读容器（并发窗口内可能已被换新），
+/// 再按最新代次做熔断/阈值判定与真刷新 + 原子写回 + 熔断标记。
+fn renew_record_flight(
+    transport: &dyn WorkBuddyRefreshTransport,
+    store: &WorkBuddyLoginStore,
+    profile_id: &str,
+    account_key: &str,
+    now_unix: u64,
+    force: bool,
+) -> Result<WorkBuddyRenewalOutcome, WorkBuddyPoolError> {
+    let mut record = load_pool_record(store, profile_id)?;
+    let access_expires_in = record
+        .access_token_expires_at_unix_seconds
+        .saturating_sub(now_unix);
+    if should_skip_renewal(access_expires_in, force) {
+        return Ok(WorkBuddyRenewalOutcome::Skipped {
+            access_expires_in_secs: access_expires_in,
+        });
+    }
+    // 容器重读后仍是同一条废链 → 零 HTTP 短路（前一次飞行刚标记的熔断）。
+    if workbuddy_refresh_guard::is_circuit_open(account_key, &record.refresh_token) {
+        return Err(WorkBuddyPoolError::CircuitOpen);
+    }
+    let rejected_token = record.refresh_token.clone();
+    let grant = match transport.refresh(&record.domain, &rejected_token) {
+        Ok(grant) => grant,
+        Err(WorkBuddyPoolError::RefreshRejected) => {
+            // P0-3 ③：失效指纹（同一条 refreshToken 后续不再自动重试）。
+            workbuddy_refresh_guard::mark_circuit_open(account_key, &rejected_token);
+            return Err(WorkBuddyPoolError::RefreshRejected);
+        }
+        Err(error) => return Err(error),
+    };
+    let WorkBuddyRefreshGrant {
+        access_token,
+        refresh_token,
+        access_expires_at_unix_seconds,
+        refresh_expires_at_unix_seconds,
+        session_state,
+        domain,
+    } = grant;
     // 轮换纪律：拿到新对后第一件事就是原子写回（save 内含写后复核）。
-    record.access_token = new_access;
-    record.refresh_token = new_refresh;
-    record.access_token_expires_at_unix_seconds = access_expires_at;
-    record.refresh_token_expires_at_unix_seconds = refresh_expires_at;
+    record.access_token = access_token;
+    record.refresh_token = refresh_token;
+    record.access_token_expires_at_unix_seconds = access_expires_at_unix_seconds;
+    record.refresh_token_expires_at_unix_seconds = refresh_expires_at_unix_seconds;
     if let Some(state) = session_state {
         record.session_state = state;
     }
@@ -700,8 +855,8 @@ fn renew_record(
         .save(&record)
         .map_err(|_| WorkBuddyPoolError::StoreIo)?;
     Ok(WorkBuddyRenewalOutcome::Renewed {
-        access_expires_at_unix_seconds: access_expires_at,
-        refresh_expires_at_unix_seconds: refresh_expires_at,
+        access_expires_at_unix_seconds,
+        refresh_expires_at_unix_seconds,
     })
 }
 
@@ -904,7 +1059,9 @@ pub fn verify_capture_renewal(
     };
     // 3) 实调刷新端点验证续期链路（强制刷新：忽略阈值——探针目的就是验证）。
     let outcome = renew(&summary.profile_id).map_err(|error| match error {
-        WorkBuddyPoolError::RefreshRejected => WorkBuddyRenewalVerifyError::RefreshRejected,
+        WorkBuddyPoolError::RefreshRejected | WorkBuddyPoolError::CircuitOpen => {
+            WorkBuddyRenewalVerifyError::RefreshRejected
+        }
         WorkBuddyPoolError::StoreIo => WorkBuddyRenewalVerifyError::StoreIo,
         _ => WorkBuddyRenewalVerifyError::RequestFailed,
     })?;
@@ -1411,5 +1568,219 @@ mod tests {
             WorkBuddyBalanceError::Rejected { detail: "http_400".into() }.code(),
             "workbuddy_balance_rejected:http_400"
         );
+    }
+
+    // ===== P0-3 单飞守卫 + 失效链熔断（计数假传输层证据） =====
+
+    /// 计数假传输层：记录真刷新调用次数，并按脚本返回成功/拒绝。
+    struct CountingTransport {
+        calls: std::sync::atomic::AtomicUsize,
+        /// 每次调用的 (domain, refresh_token) 快照——验证熔断不再打已废 token。
+        seen: std::sync::Mutex<Vec<String>>,
+        /// true = 服务端拒绝（401/invalid_grant/12153 统一口径 RefreshRejected）。
+        reject: bool,
+        /// 真刷新耗时（毫秒；给并发测试制造重叠窗口）。
+        delay_ms: u64,
+        /// 成功时返回的新对后缀（区分第 N 次飞行）。
+        next_refresh_token: std::sync::Mutex<String>,
+    }
+
+    impl CountingTransport {
+        fn new(reject: bool, delay_ms: u64) -> Self {
+            Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                seen: std::sync::Mutex::new(Vec::new()),
+                reject,
+                delay_ms,
+                next_refresh_token: std::sync::Mutex::new("new-refresh".to_string()),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl WorkBuddyRefreshTransport for CountingTransport {
+        fn refresh(
+            &self,
+            domain: &str,
+            refresh_token: &str,
+        ) -> Result<WorkBuddyRefreshGrant, WorkBuddyPoolError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.seen
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(format!("{domain}|{refresh_token}"));
+            if self.delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
+            }
+            if self.reject {
+                return Err(WorkBuddyPoolError::RefreshRejected);
+            }
+            let next = self
+                .next_refresh_token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            Ok(WorkBuddyRefreshGrant {
+                access_token: "new-access".to_string(),
+                refresh_token: next,
+                access_expires_at_unix_seconds: 1_900_000_000,
+                refresh_expires_at_unix_seconds: 1_910_000_000,
+                session_state: Some("s2".to_string()),
+                domain: domain.to_string(),
+            })
+        }
+    }
+
+    /// P0-3 并发两次 refresh（同一账号）：底层传输层只调用一次，两者拿到同一结果。
+    #[test]
+    fn concurrent_renewals_single_flight_hits_transport_once() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let temp = tempfile::tempdir().unwrap();
+        let store = verify_pool(temp.path(), "uid-p03-concurrent");
+        let transport = CountingTransport::new(false, 120);
+        let barrier = std::sync::Barrier::new(2);
+        let results: std::sync::Mutex<Vec<Result<WorkBuddyRenewalOutcome, WorkBuddyPoolError>>> =
+            std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let mut record = store
+                        .load("wb-uid-p03-concurrent", "uid-p03-concurrent")
+                        .expect("池记录可读");
+                    barrier.wait();
+                    let outcome = renew_record_with(
+                        &transport,
+                        &store,
+                        &mut record,
+                        1_800_000_000,
+                        true,
+                    );
+                    results
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push(outcome);
+                });
+            }
+        });
+        assert_eq!(transport.calls(), 1, "并发两次刷新：底层 HTTP 只一次");
+        let results = results
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(results.len(), 2);
+        let expected = WorkBuddyRenewalOutcome::Renewed {
+            access_expires_at_unix_seconds: 1_900_000_000,
+            refresh_expires_at_unix_seconds: 1_910_000_000,
+        };
+        assert!(results.iter().all(|result| *result == Ok(expected.clone())), "两者同一结果");
+        // 新对已原子写回容器（轮换纪律）。
+        let record = store
+            .load("wb-uid-p03-concurrent", "uid-p03-concurrent")
+            .unwrap();
+        assert_eq!(record.refresh_token, "new-refresh");
+    }
+
+    /// P0-3 熔断：第一次 401 → 第二次直接短路（零 HTTP），状态可读；
+    /// 重新登录（clear_circuit）后恢复刷新能力。
+    #[test]
+    fn rejected_refresh_opens_circuit_then_login_clears_it() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let temp = tempfile::tempdir().unwrap();
+        let store = verify_pool(temp.path(), "uid-p03-circuit");
+        let transport = CountingTransport::new(true, 0);
+        let mut record = store
+            .load("wb-uid-p03-circuit", "uid-p03-circuit")
+            .unwrap();
+        assert_eq!(
+            renew_record_with(&transport, &store, &mut record, 1_800_000_000, true).unwrap_err(),
+            WorkBuddyPoolError::RefreshRejected,
+            "第一次：真刷新被拒"
+        );
+        assert_eq!(transport.calls(), 1, "第一次确实发起了 HTTP");
+        assert_eq!(
+            crate::workbuddy_refresh_guard::circuit_state("uid-p03-circuit").as_deref(),
+            Some("old-refresh"),
+            "失效指纹已记录（当时被拒的那条 refreshToken）"
+        );
+        // 第二次：零 HTTP 短路（状态可读，明确告知凭据链已废）。
+        let mut record = store
+            .load("wb-uid-p03-circuit", "uid-p03-circuit")
+            .unwrap();
+        assert_eq!(
+            renew_record_with(&transport, &store, &mut record, 1_800_000_000, true).unwrap_err(),
+            WorkBuddyPoolError::CircuitOpen,
+            "第二次：直接短路"
+        );
+        assert_eq!(transport.calls(), 1, "短路不产生任何 HTTP");
+        assert_eq!(
+            WorkBuddyPoolError::CircuitOpen.code(),
+            "workbuddy_refresh_circuit_open"
+        );
+        // 重新登录成功（等价于 complete login 的清除动作）→ 熔断清除。
+        crate::workbuddy_refresh_guard::clear_circuit("uid-p03-circuit");
+        assert_eq!(
+            crate::workbuddy_refresh_guard::circuit_state("uid-p03-circuit"),
+            None
+        );
+        // 清除后恢复真刷新（这里让传输层转成功，证明链路重新可用）。
+        let transport = CountingTransport::new(false, 0);
+        let mut record = store
+            .load("wb-uid-p03-circuit", "uid-p03-circuit")
+            .unwrap();
+        let outcome = renew_record_with(&transport, &store, &mut record, 1_800_000_000, true)
+            .expect("重新登录后刷新恢复");
+        assert!(matches!(outcome, WorkBuddyRenewalOutcome::Renewed { .. }));
+        assert_eq!(transport.calls(), 1, "熔断清除后重新发起真刷新");
+    }
+
+    /// P0-3 熔断只在认证失效时开：网络/5xx/响应形态错误不熔断（可重试）。
+    #[test]
+    fn only_auth_invalid_failures_open_the_circuit() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let temp = tempfile::tempdir().unwrap();
+        let store = verify_pool(temp.path(), "uid-p03-retryable");
+        struct Failing;
+        impl WorkBuddyRefreshTransport for Failing {
+            fn refresh(
+                &self,
+                _domain: &str,
+                _refresh_token: &str,
+            ) -> Result<WorkBuddyRefreshGrant, WorkBuddyPoolError> {
+                Err(WorkBuddyPoolError::RequestFailed)
+            }
+        }
+        let mut record = store
+            .load("wb-uid-p03-retryable", "uid-p03-retryable")
+            .unwrap();
+        assert_eq!(
+            renew_record_with(&Failing, &store, &mut record, 1_800_000_000, true).unwrap_err(),
+            WorkBuddyPoolError::RequestFailed
+        );
+        assert_eq!(
+            crate::workbuddy_refresh_guard::circuit_state("uid-p03-retryable"),
+            None,
+            "网络/服务端错误不熔断（可重试）"
+        );
+    }
+
+    /// 失效判定纯函数（P0-3 熔断触发口径）：401/403、invalid_grant、code=12153。
+    #[test]
+    fn refresh_auth_invalid_classification() {
+        assert!(refresh_failure_is_auth_invalid(401, ""));
+        assert!(refresh_failure_is_auth_invalid(403, r#"{"code":0}"#));
+        assert!(refresh_failure_is_auth_invalid(400, r#"{"error":"invalid_grant"}"#));
+        assert!(refresh_failure_is_auth_invalid(
+            200,
+            r#"{"code":12153,"msg":"session invalid"}"#
+        ));
+        // 可重试的失败不熔断。
+        assert!(!refresh_failure_is_auth_invalid(500, "server error"));
+        assert!(!refresh_failure_is_auth_invalid(429, r#"{"code":10001}"#));
+        assert!(!refresh_failure_is_auth_invalid(200, REFRESH_BODY));
     }
 }

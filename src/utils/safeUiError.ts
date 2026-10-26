@@ -701,6 +701,11 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     /workbuddy_refresh_rejected/i,
     "账号池中的登录凭据已失效（可能已被客户端刷新轮换），请在 WorkBuddy 中重新登录后重新保存账号。",
   ],
+  // ===== P0-3 WB refresh 失效链熔断：自动刷新已停止，等重新登录 =====
+  [
+    /workbuddy_refresh_circuit_open|workbuddy_checkin_refresh_circuit_open/i,
+    "这个账号的登录凭据已被服务端作废，自动刷新已暂停（避免反复使用失效凭据）。请在 WorkBuddy 中重新登录后重新保存该账号，即可恢复自动刷新。",
+  ],
   [
     /workbuddy_pool_empty|workbuddy_pool_record_missing/i,
     "账号池中还没有可用的 WorkBuddy 账号，请先保存当前登录账号。",

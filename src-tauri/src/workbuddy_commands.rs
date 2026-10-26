@@ -520,9 +520,11 @@ fn open_checkin_session_any(
     };
     let session = open_session_from_machine(client_exe, DEFAULT_AUTH_ID).map_err(|machine_error| {
         match pool_error {
-            Some(error @ (WorkBuddyPoolError::RefreshRejected | WorkBuddyPoolError::RecordMissing)) => {
-                error.code().to_string()
-            }
+            Some(
+                error @ (WorkBuddyPoolError::RefreshRejected
+                | WorkBuddyPoolError::CircuitOpen
+                | WorkBuddyPoolError::RecordMissing),
+            ) => error.code().to_string(),
             _ => machine_error,
         }
     })?;

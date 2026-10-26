@@ -22,6 +22,7 @@ use crate::workbuddy_credential::{
     WorkBuddySessionSnapshot, WorkBuddySessionStatus, DEFAULT_AUTH_ID,
 };
 use crate::workbuddy_login_credential::{WorkBuddyLoginRecord, WorkBuddyLoginStore};
+use crate::workbuddy_refresh_guard;
 
 /// WorkBuddy 数据根（`~/.workbuddy`，ACC dataFolderName）。
 fn workbuddy_home() -> Option<PathBuf> {
@@ -216,6 +217,9 @@ pub fn capture_workbuddy_login_from_machine(
     login_store
         .save(&record)
         .map_err(|error| WorkBuddyCaptureError::Store(error.to_string()))?;
+    // P0-3：重新捕获 = 凭据链已换新 → 清除该账号的失效链熔断（同一账号
+    // 再次保存后必须能正常自动刷新，否则用户「重新保存了还是掉线」）。
+    workbuddy_refresh_guard::clear_circuit(&record.account_id);
     Ok(record)
 }
 

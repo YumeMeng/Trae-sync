@@ -101,6 +101,8 @@ pub mod workbuddy_credential;
 pub mod workbuddy_checkin;
 // P17-T4c②：WorkBuddy 登录代次容器（WBSESSN1 DPAPI，纪律与 fused 同构）。
 pub mod workbuddy_login_credential;
+// P0-3：WorkBuddy refresh 单飞守卫 + 失效链熔断（一次性轮换 token 的并发护栏）。
+pub mod workbuddy_refresh_guard;
 pub mod workbuddy_wbipc;
 // P18-B1：WorkBuddy 会话过户产品化（wb_transfer.py 三轮真机验证流程 → Rust；
 // 只碰 transport='local'、云会话红线、进程 Unknown 拒写——模块头红线清单）。
