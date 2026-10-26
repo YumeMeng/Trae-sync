@@ -14,6 +14,7 @@ import type { PageLogin } from "./components/useAccountLoginFlow";
 import type { PageRowSwitch, RowSwitchTarget } from "./components/useRowActions";
 import { traePoolFields, traeRowFace, traeRowTestIds, type TraeAccountsSnapshot } from "./traeAccounts";
 import { workbuddyRowTestIds } from "./workbuddyAccounts";
+import { detailCredentialFor, type DetailCredentialCommands } from "./detailCredentialCommands";
 
 /**
  * 账号页产品接缝表（P4c-7c-1 从 AccountsPage 抽出）：页面唯一的产品差异入口。
@@ -74,6 +75,15 @@ export interface PageAdapter {
     readonly refresh: (profileIds: readonly string[]) => Promise<readonly CredentialRefreshEntryDto[]>;
     readonly targets: (payload: unknown) => readonly CredentialRefreshTarget[];
   };
+  /**
+   * 详情页单账号「刷新登录凭据」入口（P1-5 / 审计 WB-AUDIT-A 附注 c）：动作 id + 目标解析 +
+   * 命令 + 弹层文案；缺省即详情页不出现该动作（fail-closed）。
+   *
+   * 为什么不复用上面的 credentialRefresh：那个契约是**逐账号批量**（profileIds →
+   * 每号 refreshed/error_code 两态），而 WB 的续期命令自 P1-2 起只作用于当前登录账号、
+   * 回执是单条三档（已更新 / 仍充裕未轮换 / 失败）。硬塞进去必然产出两种谎报。
+   */
+  readonly detailCredential?: DetailCredentialCommands;
   /** 详情页登录设备面板绑定；缺省即本产品不挂该面板（与能力表 devices 同口径）。 */
   readonly devices?: PageDevices;
   /** 添加账号 / OAuth 登录接线（页头动作 id + 命令 + 浏览器模式 + 等待文案）；缺省即本产品
@@ -184,6 +194,8 @@ export const PAGE_ADAPTERS: Record<string, PageAdapter> = {
       targets: (payload) => (payload as TraeAccountsData).overview
         .map((entry) => ({ profileId: entry.profile_id, displayName: effectiveDisplayName(entry) })),
     },
+    // 详情页单账号凭据刷新（P1-5 统一接线）：TRAE 走逐账号命令的单账号调用，回执逐账号。
+    detailCredential: detailCredentialFor("trae_cn"),
     // 详情页登录设备：旧 AccountDetail L489-497 的 productId/productName 逐字沿用。
     devices: { productId: "work_cn", productName: "TRAE" },
     // 添加账号 / 登录（P4c-6b-2c；FIX-1 校准）：命令即 platform/accounts 的 begin/complete/cancel，
@@ -217,6 +229,9 @@ export const PAGE_ADAPTERS: Record<string, PageAdapter> = {
     rowSwitch: workbuddyRowSwitch,
     // 池级页头四动作（K-04）：旧 WorkBuddyPanel L172-342 实装的续期 / 健康 / 捕获 / 登录。
     poolActions: workbuddyPoolActions,
+    // 详情页单账号凭据刷新（P1-5）：复用同一条续期命令，但按「只刷当前登录账号」的
+    // 真实语义走单条回执路径（非当前账号在 builder 里给禁用原因，不给假按钮）。
+    detailCredential: detailCredentialFor("workbuddy"),
     compose: composeWorkBuddy,
     testIds: wbTestIds,
   },

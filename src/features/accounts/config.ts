@@ -112,6 +112,8 @@ export interface AccountCapabilities {
   readonly resetDevice: boolean; // A 重置签到设备：仅 TRAE
   readonly toolSelection: boolean; // A 工具账号选择（≠ 官方切号）：仅 TRAE
   readonly credentialRefresh: "batch-with-confirm" | "pool-renew" | "none"; // B 凭据刷新粒度（none = 未登记）
+  /** 详情页单账号「刷新登录凭据」入口（P1-5）：WB 有（只作用于当前登录账号），TRAE 走批量档。 */
+  readonly detailCredentialRefresh: boolean;
   readonly loginBrowser: "isolated-or-system" | "system-only" | "none"; // B 登录浏览器（仅契约，生产由适配器 browserModes 落地）
   readonly autoCheckinToggle: boolean; // C 自动签到参与开关（两产品都有）
 }
@@ -123,7 +125,7 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
     mobileBackfill: true, archiveTag: false, attentionFilter: true,
     checkinSort: true, inlineCheckin: true, devices: true, resetDevice: true,
     toolSelection: true, autoCheckinToggle: true,
-    credentialRefresh: "batch-with-confirm",
+    credentialRefresh: "batch-with-confirm", detailCredentialRefresh: false,
     loginBrowser: "isolated-or-system",
   },
   workbuddy: {
@@ -132,7 +134,7 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
     mobileBackfill: false, archiveTag: true, attentionFilter: false,
     checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
     toolSelection: false, autoCheckinToggle: true,
-    credentialRefresh: "pool-renew",
+    credentialRefresh: "pool-renew", detailCredentialRefresh: true,
     loginBrowser: "system-only",
   },
 };
@@ -146,7 +148,7 @@ export const UNSUPPORTED_ACCOUNT_CAPABILITIES: AccountCapabilities = {
   mobileBackfill: false, archiveTag: false, attentionFilter: false,
   checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
   toolSelection: false, autoCheckinToggle: false,
-  credentialRefresh: "none",
+  credentialRefresh: "none", detailCredentialRefresh: false,
   loginBrowser: "none",
 };
 

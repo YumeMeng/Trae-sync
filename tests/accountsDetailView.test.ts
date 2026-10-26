@@ -56,7 +56,7 @@ const wbSnapshot = (overrides: Partial<WorkBuddyAccountEntryDto> = {}): DetailSn
       minted_at_unix_seconds: NOW - 86400, last_updated_at_unix_seconds: NOW - 3600,
       display_name: "", archived: false, masked_phone: "133****1304", ...overrides,
     },
-    overview, participating: true, isCurrentLogin: false, nowUnixSeconds: NOW,
+    overview, participating: true, isCurrentLogin: false, currentLoginKnown: true, nowUnixSeconds: NOW,
   },
 });
 
@@ -117,6 +117,31 @@ describe("WorkBuddy 详情", () => {
     // 对照：TRAE devices=true → 重置签到设备动作在操作区。
     const trae = buildDetailView({ productId: "trae_cn", row: ROW, snapshot: traeReal() });
     expect(actionIds(pick(trae.sections, "actions"))).toContain("account-detail-reset-device");
+  });
+
+  // 契约（P1-5）：WB 详情凭据健康度区出现单账号「刷新登录凭据」动作，testid 逐字固定；
+  // 非当前登录账号给禁用原因（命令只刷当前登录账号，不给点了必然刷错号的按钮）。
+  it("凭据健康度区出现单账号刷新动作，非当前账号给禁用原因", () => {
+    // 只替换 WB 数据面的两个判定字段：快照其余字段与既有构造同源。
+    const wb = (isCurrentLogin: boolean, currentLoginKnown: boolean): DetailSnapshot => {
+      const base = wbSnapshot() as Extract<DetailSnapshot, { productId: "workbuddy" }>;
+      return { productId: "workbuddy", workbuddy: { ...base.workbuddy, isCurrentLogin, currentLoginKnown } };
+    };
+    const current = buildDetailView({ productId: "workbuddy", row: ROW, snapshot: wb(true, true) });
+    const currentAction = pick(current.sections, "credential").actions[0];
+    expect(currentAction.id).toBe("workbuddy-detail-refresh-credentials");
+    expect(currentAction.label).toBe("刷新登录凭据");
+    expect(currentAction.disabled?.reason).toBeUndefined();
+
+    const other = buildDetailView({ productId: "workbuddy", row: ROW, snapshot: wb(false, true) });
+    const otherSection = pick(other.sections, "credential");
+    expect(actionIds(otherSection)).toEqual(["workbuddy-detail-refresh-credentials"]);
+    expect(otherSection.actions[0].disabled?.reason).toBe("该账号不是 WorkBuddy 当前登录的账号，无法在这里刷新它的凭据");
+    expect(otherSection.hint).toContain("只支持刷新当前登录的这个账号");
+
+    // 当前登录账号是否已知为 false（health 读不到）时不禁用：不臆测「不是当前账号」。
+    const unknown = buildDetailView({ productId: "workbuddy", row: ROW, snapshot: wb(false, false) });
+    expect(pick(unknown.sections, "credential").actions[0].disabled?.reason).toBeUndefined();
   });
 
   // 契约：签到与积分区字段顺序固定 + 余额 0 照实显示（0 不是「未获取」）。

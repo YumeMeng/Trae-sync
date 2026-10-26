@@ -4,7 +4,6 @@ import { EmptyState } from "../../components/shared/EmptyState";
 import { ProductBadge } from "../../components/shared/ProductBadge";
 import type { AccountSnapshot } from "../../platform/accountAdapter";
 import type { AccountRowView, AccountsView } from "./config";
-import { ACCOUNT_TEXTS } from "./config";
 import { AccountsHeader } from "./components/AccountsHeader";
 import { AccountsRows, type AccountsRowView } from "./components/AccountsRows";
 import { AccountsListControls } from "./components/AccountsListControls";
@@ -14,7 +13,8 @@ import { DetailCredentialRefreshDialog } from "./components/DetailCredentialRefr
 import { useRetainedAccountsData } from "./components/useRetainedAccountsData";
 import { useAccountBatchProgress } from "./components/useAccountBatchProgress";
 import { AccountBatchProgressStatus } from "./components/AccountBatchProgressStatus";
-import { useCredentialRefresh, type CredentialRefreshTarget } from "./components/useCredentialRefresh";
+import { useCredentialRefresh } from "./components/useCredentialRefresh";
+import { useDetailCredentialRefresh } from "./useDetailCredentialRefresh";
 import { useAccountsSnapshot } from "./components/useAccountsSnapshot";
 import { useHeaderBatchActions } from "./components/useHeaderBatchActions";
 import { usePoolHeaderActions } from "./components/usePoolHeaderActions";
@@ -28,7 +28,7 @@ import { AccountsDialogs } from "./components/AccountsDialogs";
 import { actionWiringFor } from "./actionCommands";
 import { detailActionsFor } from "./detailActionCommands";
 import { accountsViewFor, type AccountsSnapshot } from "./registry";
-import { buildDetailView, DETAIL_CREDENTIAL_REFRESH_ACTIONS } from "./detailView";
+import { buildDetailView } from "./detailView";
 import { detailSnapshotFor } from "./detailSnapshot";
 import { PAGE_ADAPTERS, addActionIdOf, type PageUi } from "./pageAdapters";
 import { AccountsSkeleton } from "./AccountsSkeleton";
@@ -130,16 +130,14 @@ export function AccountsPage(props: AccountsPageProps) {
   const detailSnapshot = composed === null || selectedRowId === "" ? null // 数据面按行 id 取，找不到就回列表
     : detailSnapshotFor({ productId, payload, rowId: selectedRowId, nowUnixSeconds: now, adapterPool });
 
-  const detailCredential = useCredentialRefresh({ // 详情单账号刷新凭据（P4c-7c-1）：成功回执逐字旧 AccountDetail
-    refresh: credential?.refresh,
-    targets: (): readonly CredentialRefreshTarget[] => {
-      if (detailSnapshot === null) return [];
-      const rows = composed === null ? [] : accountsViewFor(composed).rows;
-      const row = rows.find((item) => item.id === selectedRowId);
-      return row === undefined ? [] : [{ profileId: row.id, displayName: row.displayName }];
-    },
-    onRefreshed: refreshLocal,
-    successMessage: ACCOUNT_TEXTS.credentialRefreshed,
+  // 详情目标行（P1-5）：选择非空且数据面能查到才有目标；渲染分支与凭据接缝共用这一份。
+  const detailRow: AccountRowView | undefined = composed === null || selectedRowId === ""
+    ? undefined : accountsViewFor(composed).rows.find((item) => item.id === selectedRowId);
+  // 详情单账号刷新凭据（P4c-7c-1 / P1-5）：动作 id、目标解析、命令与弹层文案全来自接缝
+  // （TRAE 逐账号回执 / WB 单条回执），页面不判断产品。
+  const detailCredential = useDetailCredentialRefresh({
+    seam: adapter?.detailCredential, readPayload: () => payload, rowId: selectedRowId,
+    displayName: detailRow?.displayName ?? "", onRefreshed: refreshLocal,
   });
   // 详情动作（P4c-6b-2e-1）：额度/签到/重登/重置设备/删除；未登记命令的动作原样透出（fail-closed）。
   const detailActions = useDetailActions({
@@ -152,7 +150,8 @@ export function AccountsPage(props: AccountsPageProps) {
   const fieldEdits = useDetailFieldEdits({ seam, rowId: selectedRowId, readPayload: () => payload, onSettled: refreshLocal,
     confirmDuplicate: (request) => duplicateConfirm.request({ ...request, onSettled: refreshLocal, successCopy: MOBILE_SAVED_COPY }) });
   // 详情忙碌位：单账号换发 + 五类动作 + 字段保存各自表达，只影响被点的按钮。
-  const detailBusy = [...(detailCredential.busy ? DETAIL_CREDENTIAL_REFRESH_ACTIONS : []), ...detailActions.busy, ...fieldEdits.busy];
+  const detailCredentialId = adapter?.detailCredential?.actionId;
+  const detailBusy = [...(detailCredential.busy && detailCredentialId !== undefined ? [detailCredentialId] : []), ...detailActions.busy, ...fieldEdits.busy];
 
   // 页头忙碌位与分发（P4c-9b-1 抽出）：四路各自独立表达；本页认领的动作就地执行，其余透出。
   const { busy: headerBusy, handle: handleHeaderAction } = useAccountsHeaderWiring({
@@ -165,41 +164,40 @@ export function AccountsPage(props: AccountsPageProps) {
 
   const handleDetailAction = useCallback((actionId: string) => { // 详情动作分发：凭据刷新 + 五类动作
     if (actionId === "") return;
-    if (DETAIL_CREDENTIAL_REFRESH_ACTIONS.includes(actionId)) { detailCredential.request(); return; }
+    if (actionId === detailCredentialId) { detailCredential.request(); return; }
     detailActions.handle(actionId);
     // 透出契约不丢：动作 id 仍回给外部观察者（与页头/行内动作同一口径）。
     onDetailAction?.(selectedRowId, actionId);
-  }, [detailActions, detailCredential, onDetailAction, selectedRowId]);
+  }, [detailActions, detailCredential, detailCredentialId, onDetailAction, selectedRowId]);
 
   // 详情视图：装配成功才渲染（行被删 / 数据面换产品即回列表，不展示陈旧详情）。
-  if (detailSnapshot !== null && adapter !== undefined) {
-    const row: AccountRowView | undefined = accountsViewFor(composed as AccountsSnapshot).rows.find((item) => item.id === selectedRowId);
-    if (row !== undefined) {
-      // 弹层槽：凭据刷新确认 + 重置设备确认（删除确认由危险区自持，不叠层）+ G11 补录。
-      return (
-        <DetailViewSlot
-          view={buildDetailView({ productId, row, snapshot: detailSnapshot })}
-          busy={detailBusy}
-          onBack={() => setSelectedRowId("")}
-          onAction={handleDetailAction}
-          dangerConfirm={detailActions.dangerConfirm}
-          fieldEdits={fieldEdits}
-          devices={adapter.devices}
-          profileId={selectedRowId}
-          onSignedOut={() => void refreshLocal()}
-          dialogs={(
-            <AccountsDialogs login={login} duplicate={duplicateConfirm.dialogs}>
-              {pool.dialogs}
-              {/* 详情专属层：单账号凭据换发确认 + 重置设备确认（删除确认由危险区自持，不叠层）。 */}
-              {detailCredential.open && <DetailCredentialRefreshDialog accountName={row.displayName}
+  if (detailSnapshot !== null && adapter !== undefined && detailRow !== undefined) {
+    // 弹层槽：凭据刷新确认 + 重置设备确认（删除确认由危险区自持，不叠层）+ G11 补录。
+    return (
+      <DetailViewSlot
+        view={buildDetailView({ productId, row: detailRow, snapshot: detailSnapshot })}
+        busy={detailBusy}
+        onBack={() => setSelectedRowId("")}
+        onAction={handleDetailAction}
+        dangerConfirm={detailActions.dangerConfirm}
+        fieldEdits={fieldEdits}
+        devices={adapter.devices}
+        profileId={selectedRowId}
+        onSignedOut={() => void refreshLocal()}
+        dialogs={(
+          <AccountsDialogs login={login} duplicate={duplicateConfirm.dialogs}>
+            {pool.dialogs}
+            {/* 详情专属层：单账号凭据换发确认 + 重置设备确认（删除确认由危险区自持，不叠层）。 */}
+            {detailCredential.open && detailCredential.dialog !== null && (
+              <DetailCredentialRefreshDialog copy={detailCredential.dialog} accountName={detailCredential.accountName}
                 busy={detailCredential.busy} onCancel={detailCredential.cancel}
-                onConfirm={() => void detailCredential.confirm()} />}
-              {detailActions.dialogs}
-            </AccountsDialogs>
-          )}
-        />
-      );
-    }
+                onConfirm={() => void detailCredential.confirm()} />
+            )}
+            {detailActions.dialogs}
+          </AccountsDialogs>
+        )}
+      />
+    );
   }
 
   // 视图模型：有快照即查表产出；未登记产品走 registry 的 fail-closed 空视图（不猜数据面）。

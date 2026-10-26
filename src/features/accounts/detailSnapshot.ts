@@ -68,6 +68,9 @@ function workbuddyDetail(input: DetailSnapshotInput, data: WorkBuddyAccountsData
       participating: data.participation?.find((row) => row.profile_id === account.profile_id)?.enabled ?? null,
       // 当前客户端登录账号（health.uid 与池 account_id 同源）。
       isCurrentLogin: data.sessionHealth !== null && data.sessionHealth.uid === account.account_id,
+      // P1-5：health 读不到（null 或 uid 为空串）时不能断言「不是当前账号」——
+      // 单账号续期入口据此决定是否禁用（uid 空 = 客户端未登录 / 未读到，不是「另一个号」）。
+      currentLoginKnown: data.sessionHealth !== null && data.sessionHealth.uid.trim() !== "",
       nowUnixSeconds: input.nowUnixSeconds,
     },
   };

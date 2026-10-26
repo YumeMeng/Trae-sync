@@ -25,10 +25,11 @@ const untilText = (unixSeconds: number): string => (unixSeconds
 
 /**
  * 续期回执 → 目标账号展示名（P1-2）：后端只刷当前登录账号并回带其展示名；
- * 旧回执形态缺该字段时按「当前登录的账号」兜底（不猜具体是谁）。
+ * 旧回执形态缺该字段时用调用方给的兜底名（详情页传当前行展示名），再兜底到
+ * 「当前登录的账号」（不猜具体是谁）。
  */
-const renewTargetLabel = (receipt: PoolRenewReceipt): string =>
-  receipt.display_name?.trim() ? receipt.display_name : "当前登录的账号";
+const renewTargetLabel = (receipt: PoolRenewReceipt, fallbackName?: string): string =>
+  receipt.display_name?.trim() ? receipt.display_name : (fallbackName?.trim() ? fallbackName : "当前登录的账号");
 
 /** 深度健康实时面 → 展示文案（旧 L64-76 liveHealthLabel 逐字）。 */
 function liveHealthLabel(liveStatus: WorkBuddyDeepHealthDto["live_status"]): string {
@@ -58,20 +59,32 @@ function loginErrorText(reason: unknown): string {
   return `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}登录未完成——${safeUiErrorMessage(reason, "请重新发起登录。")}`;
 }
 
+/**
+ * 续期命令与回执文案（P1-5 从池级表抽出）：页头池级续期与详情单账号续期共用**同一条命令**
+ * （refresh_workbuddy_account，P1-2 起只作用于当前登录账号）与**同一份文案**——两份各写一份
+ * 会在「仍充裕未轮换」这类中性回执上漂移成谎报成功。
+ */
+export const renewWorkbuddyCredentials = (): Promise<PoolRenewReceipt> => refreshWorkBuddyAccount();
+/**
+ * 续期回执 → 两档语气（renewed=false = 凭据仍充裕、本次未轮换，走中性提示）。
+ * @param fallbackName 回执缺展示名时的兜底账号名（详情页传当前行的展示名）。
+ */
+export const workbuddyRenewReceiptCopy = (receipt: PoolRenewReceipt, fallbackName?: string): { readonly tone: "success" | "info"; readonly text: string } => {
+  const until = untilText(receipt.access_expires_at_unix_seconds);
+  const who = renewTargetLabel(receipt, fallbackName);
+  return receipt.renewed
+    ? { tone: "success", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}账号「${who}」的登录凭据已更新，有效期至 ${until}` }
+    : { tone: "info", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}账号「${who}」的登录凭据仍充裕（有效期至 ${until}），本次未刷新` };
+};
+
 /** WB 池级动作登记（动作 id 与 testid 逐字沿用旧实现）。 */
 const workbuddyPoolActions: PagePoolActions = {
   // 旧 L324-342：renewed=false 即凭据仍充裕、本次未轮换（保护客户端副本），走中性提示。
   // P1-2：刷的是**当前登录账号**（不是池首），提示必须点名是哪个号。
   renew: {
     actionId: "workbuddy-renew-credentials",
-    run: () => refreshWorkBuddyAccount(),
-    copy: (receipt) => {
-      const until = untilText(receipt.access_expires_at_unix_seconds);
-      const who = renewTargetLabel(receipt);
-      return receipt.renewed
-        ? { tone: "success", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}账号「${who}」的登录凭据已更新，有效期至 ${until}` }
-        : { tone: "info", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}账号「${who}」的登录凭据仍充裕（有效期至 ${until}），本次未刷新` };
-    },
+    run: renewWorkbuddyCredentials,
+    copy: workbuddyRenewReceiptCopy,
     failure: { prefix: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}刷新登录凭据失败——`, fallback: "凭据续期未完成，请稍后重试。" },
   },
   // 旧 L172-191：只读零写副作用；verified=成功、probe_failed=异常、client_offline=中性。

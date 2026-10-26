@@ -15,7 +15,10 @@ export type TraeDetailSnapshot =
   | { readonly face: "pool"; readonly account: AccountView; readonly toolSelectionBusy: boolean };
 /** WB 数据面：池条目 + 逐账号签到面（null = 未读到）+ 参与集状态（null = 不可读取，与旧实现同态）。 */
 export interface WorkBuddyDetailSnapshot { readonly account: WorkBuddyAccountEntryDto; readonly overview: WorkBuddyCheckinAccountStatusDto | null;
-  readonly participating: boolean | null; readonly isCurrentLogin: boolean; readonly nowUnixSeconds: number; readonly busy?: readonly string[] }
+  readonly participating: boolean | null; readonly isCurrentLogin: boolean;
+  /** 当前登录账号是否已读到（P1-5）：false = 会话健康读取失败，不能据此断言「不是当前账号」。 */
+  readonly currentLoginKnown?: boolean;
+  readonly nowUnixSeconds: number; readonly busy?: readonly string[] }
 /** 产品快照：判别字段 productId 与载荷字段同名同值（与 registry.ts 的 AccountsSnapshot 同形）。 */
 export type DetailSnapshot = { readonly productId: "trae_cn"; readonly trae: TraeDetailSnapshot } | { readonly productId: "workbuddy"; readonly workbuddy: WorkBuddyDetailSnapshot };
 /** builder 入参：数据面一律取 snapshot；row 只提供页头徽章（文案零新增）。 */
@@ -42,6 +45,8 @@ const SLOT_WORD: Record<LoginSlotState, string> = { ok: "正常", expired: "已�
 const WB_SLOT_WORD: Record<LoginSlotState, string> = { ...SLOT_WORD, pending: "待确认" }; // WB 池槽的 pending 词不同
 /** 自动签到参与开关的两态文案（TRAE 详情与 WB 参与行同词，旧实现逐字）。 */
 const TOGGLE_WORDS = { on: "参与每日自动签到", off: "不参与每日自动签到" } as const;
+/** WB 详情单账号续期的禁用原因（P1-5）：命令只作用于当前登录账号，非当前账号点了必然刷错号。 */
+const WB_REFRESH_NOT_CURRENT = "该账号不是 WorkBuddy 当前登录的账号，无法在这里刷新它的凭据";
 /** WB 归档开关两态文案（旧 WorkBuddyAccountDetail L347 逐字）。 */
 const ARCHIVE_WORDS = { on: "已归档", off: "在册" } as const;
 const WB_CREDITS = "workbuddy-detail-credits"; // WB 余额四态（逐字）：未获取 / 查询失败 / 余额查询失败（含原因）/ 真实数值（0 照实）
@@ -131,6 +136,8 @@ function traePoolDetail(caps: AccountCapabilities, snapshot: Extract<TraeDetailS
 /** WB 详情（旧 WorkBuddyAccountDetail L166-419）：六区（签到与积分含自动签到参与开关）。 */
 function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSnapshot, row: AccountRowView): DetailViewModel {
   const { account, overview, participating, isCurrentLogin, nowUnixSeconds: now } = snapshot;
+  // 当前登录账号是否已知：缺省（旧快照形态）= 视为已知，与既有「当前账号」字段同口径。
+  const currentLoginKnown = snapshot.currentLoginKnown ?? true;
   // 旧 L159-163：池凭据双过期判定（TRAE 走 deriveLoginSlotState，WB 走池双过期）。
   const slot = deriveWorkBuddyPoolLoginState({ access_expires_at_unix_seconds: account.access_token_expires_at_unix_seconds, refresh_expires_at_unix_seconds: account.refresh_token_expires_at_unix_seconds, now_unix_seconds: now });
   return {
@@ -139,9 +146,15 @@ function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSna
       // 基础信息（旧 L178-212）：脱敏手机号有值才显示。
       sec("basics", "基础信息", F([["workbuddy-detail-status", "登录状态", WB_SLOT_WORD[slot]], ["workbuddy-detail-current", "当前账号", isCurrentLogin ? "使用中" : "不是当前账号"],
         ...(account.masked_phone ? [["workbuddy-detail-phone", "手机号", account.masked_phone] as const] : []), ["workbuddy-detail-updated", "最近更新", fmtUnixTime(account.last_updated_at_unix_seconds)]])),
-      // 凭据健康度（旧 L216-229）。
+      // 凭据健康度（旧 L216-229）+ 单账号续期入口（P1-5 / 审计 WB-AUDIT-A 附注 c）。
+      // 真实限制（P1-2）：续期命令只作用于**当前登录账号**，故非当前账号给禁用原因，
+      // 而不是给一个点了必然刷错号的按钮；当前账号未读到（health 读取失败）不臆测，照常可用。
       sec("credential", "凭据健康度", F([["workbuddy-detail-access-expiry", "访问凭据（access）", wbExpiry(account.access_token_expires_at_unix_seconds, now)], ["workbuddy-detail-refresh-expiry", "续期凭据（refresh）", wbExpiry(account.refresh_token_expires_at_unix_seconds, now)]]),
-        [], "应用会在切号与凭据充裕判断下自动续期；也可在账号页用「刷新登录凭据」手动续期。"),
+        ...(caps.detailCredentialRefresh ? [A([["workbuddy-detail-refresh-credentials", "刷新登录凭据", "primary",
+          currentLoginKnown && !isCurrentLogin ? WB_REFRESH_NOT_CURRENT : undefined]])] : []),
+        currentLoginKnown && !isCurrentLogin
+          ? "WorkBuddy 只支持刷新当前登录的这个账号；该账号当前不是客户端登录账号，请在 WorkBuddy 中登录它之后再来刷新。"
+          : "应用会在切号与凭据充裕判断下自动续期；也可在这里手动刷新当前登录账号的凭据。"),
       // 签到与积分（旧 L232-300）：余额主展示 + 累计/连签/今日 + 参与开关。
       sec("checkin", "签到与积分", [
         ...F([
@@ -175,11 +188,9 @@ const BUILDERS: Record<string, (input: DetailViewInput) => DetailViewModel> = {
   },
   workbuddy: (input) => workbuddyDetail(accountCapabilitiesFor(input.productId), payloadOf<WorkBuddyDetailSnapshot>(input.snapshot, "workbuddy"), input.row),
 };
-/** 单账号「刷新登录凭据」动作 id（P4c-7c-1 页面接线用）：两产品同语义，逐字沿用旧 testid。 */
-export const DETAIL_CREDENTIAL_REFRESH_ACTIONS: readonly string[] = [
-  "account-detail-refresh-credentials", // 旧 AccountDetail L455
-  "workbuddy-detail-refresh-credentials", // WB 详情的前瞻 id（当前 builder 未产出，页面按 id 直连）
-];
+// P1-5：单账号「刷新登录凭据」的动作 id 不再在此维护一份列表——两产品的 id 与命令
+// 成对登记在 detailCredentialCommands 的接缝表里（WB 的 workbuddy-detail-refresh-credentials
+// 由 builder 直接产出），页面按接缝取 id，避免「列表里的 id 与 builder 产出的 id」漂移。
 /** 快照 + 行 → 详情视图模型（纯函数）；未登记产品 fail-closed：只有行标题与徽章，无分区无动作。 */
 export function buildDetailView(input: DetailViewInput): DetailViewModel {
   return BUILDERS[input.productId]?.(input) ?? { header: { title: input.row.displayName, badges: input.row.badges }, sections: [] };
