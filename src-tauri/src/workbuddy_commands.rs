@@ -164,16 +164,27 @@ pub(crate) fn list_workbuddy_accounts(
     ensure_login_real_mode_workbuddy(&state)?;
     let login_root = workbuddy_login_root(&state)?;
     let store = WorkBuddyLoginStore::new(login_root.clone());
-    let summaries = store
-        .list()
-        .map_err(|_| "workbuddy_pool_invalid".to_string())?;
+    // P2-2：池清单 = 池容器 + 登录目录多份 .info 副本发现合并。
+    // 已有账号不覆盖、只补缺失；同一账号多份取最新；坏副本跳过并计数。
+    let merge = traesync_infrastructure::workbuddy_login_credential::merge_pool_with_session_copies(
+        &store,
+        DEFAULT_AUTH_ID,
+    )
+    .map_err(|_| "workbuddy_pool_invalid".to_string())?;
     let profiles =
         traesync_infrastructure::workbuddy_account_profile::WorkBuddyAccountProfileStore::new(
             login_root,
         );
-    Ok(summaries
+    Ok(merge
+        .accounts
         .iter()
-        .map(|summary| workbuddy_account_entry(summary, &profiles))
+        .map(|account| {
+            workbuddy_account_entry(
+                &account.summary,
+                &profiles,
+                account.discovered_from.as_deref(),
+            )
+        })
         .collect())
 }
 
@@ -197,12 +208,17 @@ pub struct WorkBuddyAccountEntryDto {
     /// P19.2② 脱敏手机号（服务端预脱敏形态如 `133****1304`；空串 = 未采集
     /// ——重捕获/OAuth 登录后补齐）。
     pub masked_phone: String,
+    /// P2-2 来源标记：`Some(文件名)` = 该账号由登录目录的会话副本
+    /// 新发现、**尚未入池**（只读展示，不可切换/签到，需用户确认后保存）；
+    /// `None` = 已在池内。
+    pub discovered_from: Option<String>,
 }
 
 /// 摘要 + 档案 → 条目 DTO（档案读取失败按缺省条目降级——展示面不阻塞）。
 fn workbuddy_account_entry(
     summary: &traesync_infrastructure::workbuddy_login_credential::WorkBuddyLoginSummary,
     profiles: &traesync_infrastructure::workbuddy_account_profile::WorkBuddyAccountProfileStore,
+    discovered_from: Option<&str>,
 ) -> WorkBuddyAccountEntryDto {
     let profile = profiles.get(&summary.account_id).unwrap_or_default();
     WorkBuddyAccountEntryDto {
@@ -217,6 +233,7 @@ fn workbuddy_account_entry(
         display_name: profile.display_name,
         archived: profile.archived,
         masked_phone: summary.masked_mobile.clone(),
+        discovered_from: discovered_from.map(str::to_string),
     }
 }
 
@@ -308,7 +325,7 @@ fn account_entry_of(login_root: &Path, account_id: &str) -> Result<WorkBuddyAcco
         traesync_infrastructure::workbuddy_account_profile::WorkBuddyAccountProfileStore::new(
             login_root,
         );
-    Ok(workbuddy_account_entry(&summary, &profiles))
+    Ok(workbuddy_account_entry(&summary, &profiles, None))
 }
 
 /// 账号彻底删除回执（P19.2①；脱敏——只报计数与缺失清单）。

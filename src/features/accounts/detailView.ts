@@ -136,12 +136,17 @@ function traePoolDetail(caps: AccountCapabilities, snapshot: Extract<TraeDetailS
 /** WB 详情（旧 WorkBuddyAccountDetail L166-419）：六区（签到与积分含自动签到参与开关）。 */
 function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSnapshot, row: AccountRowView): DetailViewModel {
   const { account, overview, participating, isCurrentLogin, nowUnixSeconds: now } = snapshot;
+  // P2-2：副本发现来的账号尚未入池（没有可用令牌、没有档案），备注名/归档/删除
+  // 都无从落地——详情只给可读的凭据事实 + 一句「怎么把它变成可用账号」，
+  // 不摆点了必然报错的按钮。
+  const discovered = Boolean(account.discovered_from);
   // 当前登录账号是否已知：缺省（旧快照形态）= 视为已知，与既有「当前账号」字段同口径。
   const currentLoginKnown = snapshot.currentLoginKnown ?? true;
   // 旧 L159-163：池凭据双过期判定（TRAE 走 deriveLoginSlotState，WB 走池双过期）。
   const slot = deriveWorkBuddyPoolLoginState({ access_expires_at_unix_seconds: account.access_token_expires_at_unix_seconds, refresh_expires_at_unix_seconds: account.refresh_token_expires_at_unix_seconds, now_unix_seconds: now });
   return {
-    header: { title: workbuddyDisplayName(account), badges: row.badges },
+    // 标题与列表行同源（发现账号没有昵称，行已给「未保存的账号」这个可理解标签）。
+    header: { title: discovered ? row.displayName : workbuddyDisplayName(account), badges: row.badges },
     sections: [
       // 基础信息（旧 L178-212）：脱敏手机号有值才显示。
       sec("basics", "基础信息", F([["workbuddy-detail-status", "登录状态", WB_SLOT_WORD[slot]], ["workbuddy-detail-current", "当前账号", isCurrentLogin ? "使用中" : "不是当前账号"],
@@ -150,29 +155,37 @@ function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSna
       // 真实限制（P1-2）：续期命令只作用于**当前登录账号**，故非当前账号给禁用原因，
       // 而不是给一个点了必然刷错号的按钮；当前账号未读到（health 读取失败）不臆测，照常可用。
       sec("credential", "凭据健康度", F([["workbuddy-detail-access-expiry", "访问凭据（access）", wbExpiry(account.access_token_expires_at_unix_seconds, now)], ["workbuddy-detail-refresh-expiry", "续期凭据（refresh）", wbExpiry(account.refresh_token_expires_at_unix_seconds, now)]]),
-        ...(caps.detailCredentialRefresh ? [A([["workbuddy-detail-refresh-credentials", "刷新登录凭据", "primary",
+        // P2-2：续期写的是池记录，发现账号没有池记录 → 不出按钮，说明行改讲事实。
+        ...(caps.detailCredentialRefresh && !discovered ? [A([["workbuddy-detail-refresh-credentials", "刷新登录凭据", "primary",
           currentLoginKnown && !isCurrentLogin ? WB_REFRESH_NOT_CURRENT : undefined]])] : []),
-        currentLoginKnown && !isCurrentLogin
-          ? "WorkBuddy 只支持刷新当前登录的这个账号；该账号当前不是客户端登录账号，请在 WorkBuddy 中登录它之后再来刷新。"
-          : "应用会在切号与凭据充裕判断下自动续期；也可在这里手动刷新当前登录账号的凭据。"),
+        discovered
+          ? "这是客户端历史副本里的登录记录，凭据本身没有保存进账号池，无法在这里续期。"
+          : currentLoginKnown && !isCurrentLogin
+            ? "WorkBuddy 只支持刷新当前登录的这个账号；该账号当前不是客户端登录账号，请在 WorkBuddy 中登录它之后再来刷新。"
+            : "应用会在切号与凭据充裕判断下自动续期；也可在这里手动刷新当前登录账号的凭据。"),
       // 签到与积分（旧 L232-300）：余额主展示 + 累计/连签/今日 + 参与开关。
       sec("checkin", "签到与积分", [
         ...F([
           wbBalance(overview), wbMetric(overview, "workbuddy-detail-accumulated", "本期签到累计", (r) => (r.total_credits === null ? null : String(r.total_credits))),
           wbMetric(overview, "workbuddy-detail-streak", "连签天数", (r) => (r.streak_days === null ? null : String(r.streak_days))), wbMetric(overview, "workbuddy-detail-today", "今日签到", (r) => (r.today_checked_in === true ? "已签到" : r.today_checked_in === false ? "未签到" : null)),
         ]),
-        ...(caps.autoCheckinToggle ? [wbParticipation(participating)] : []), // 参与开关（不可读取时 builder 给中性说明行）
+        // P2-2：参与开关写的是池记录，发现账号没有池记录 → 不出开关，只留可读事实。
+        ...(caps.autoCheckinToggle && !discovered ? [wbParticipation(participating)] : []), // 参与开关（不可读取时 builder 给中性说明行）
       ], [], "签到动作在「签到」页；每日自动签到的总开关与触发时间在「设置」页。"),
       // 档案管理（旧 L304-354）：备注名 + 归档（归档只影响列表标注）。
-      sec("actions", "档案管理", [
-        // 备注名行内编辑（旧 L308-334：draft = 档案原值、占位 = 捕获昵称、上限 100）。
-        editField("workbuddy-detail-alias", "备注名", account.display_name || account.screen_name, "text", 100, account.display_name, account.screen_name),
-        // 归档开关（旧 L336-352）：只影响列表标注，不自动退出签到参与集。
-        ...(caps.archiveTag ? [{ id: "workbuddy-detail-archived-toggle", label: "归档",
-          value: account.archived ? ARCHIVE_WORDS.on : ARCHIVE_WORDS.off,
-          toggle: { on: account.archived, onLabel: ARCHIVE_WORDS.on, offLabel: ARCHIVE_WORDS.off } }] : []),
-      ], A([["workbuddy-detail-alias-save", "保存", "ghost"]])),
-      sec("danger", ACCOUNT_TEXTS.dangerHeading, [], A([["workbuddy-detail-purge", "删除账号", "danger"]]), ACCOUNT_TEXTS.dangerHintWorkbuddy), // 旧 L357-375
+      // P2-2：副本发现账号没有池记录，档案旁表无处落地——整区不出，改为一句指引。
+      ...(discovered ? [sec("actions", "怎么把它变成可用账号", [], [],
+        "这个账号是客户端留下的历史登录副本，还没保存进账号池。在 WorkBuddy 里登录它，再回到这里点「保存当前登录账号」。")]
+        : [sec("actions", "档案管理", [
+          // 备注名行内编辑（旧 L308-334：draft = 档案原值、占位 = 捕获昵称、上限 100）。
+          editField("workbuddy-detail-alias", "备注名", account.display_name || account.screen_name, "text", 100, account.display_name, account.screen_name),
+          // 归档开关（旧 L336-352）：只影响列表标注，不自动退出签到参与集。
+          ...(caps.archiveTag ? [{ id: "workbuddy-detail-archived-toggle", label: "归档",
+            value: account.archived ? ARCHIVE_WORDS.on : ARCHIVE_WORDS.off,
+            toggle: { on: account.archived, onLabel: ARCHIVE_WORDS.on, offLabel: ARCHIVE_WORDS.off } }] : []),
+        ], A([["workbuddy-detail-alias-save", "保存", "ghost"]]))]),
+      // 删除同样要求池记录存在（后端按 profile_id 定位容器）——发现账号不出这个按钮。
+      ...(discovered ? [] : [sec("danger", ACCOUNT_TEXTS.dangerHeading, [], A([["workbuddy-detail-purge", "删除账号", "danger"]]), ACCOUNT_TEXTS.dangerHintWorkbuddy)]), // 旧 L357-375
       // 技术细节（旧 L378-394，默认折叠）。
       sec("tech", "技术细节", F([["workbuddy-detail-tech-profile", "账号档案标识", account.profile_id], ["workbuddy-detail-tech-account", "服务端账号标识", account.account_id], ["workbuddy-detail-tech-domain", "登录域", account.domain]])),
     ],

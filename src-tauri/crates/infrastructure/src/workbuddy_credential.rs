@@ -273,6 +273,173 @@ pub fn parse_session_snapshot(
     })
 }
 
+// ===== P2-2 多会话副本发现（修「漏账号」）=====
+//
+// 客户端会在登录目录留下带时间戳的历史副本（`workbuddy-desktop.<stamp>.info`），
+// 实测这些副本各自可能持有**不同账号**的可用凭据。只认 `{auth_id}.info`
+// 单文件会漏账号，因此这里枚举整个目录的 `*.info`。
+//
+// 与参考实现（dsh-connect-workbuddy src/auth.ts，MIT）的对应与差异：
+// - 对应：同样按「当前登录文件优先、其次 mtime/签发时间新者优先」排序、
+//   按账号标识去重、坏文件逐份跳过不拖垮整体；
+// - 差异：参考实现用 `auth.lastRefreshTime`（服务端签发时刻）作为同账号多份
+//   时的第一排序键，并把结果写进它自有的 vault 目录；本模块**只读发现**，
+//   排序以文件 mtime 为准（任务口径；`lastRefreshTime` 仍随 `auth` 元数据
+//   透出，留给调用方判断），入池仍需用户单次确认后走捕获链路
+//   （铸造入池 = 写工具自有存储的纪律）。
+
+/// 会话副本扩展名（客户端登录目录内的 `*.info`）。
+pub const SESSION_FILE_EXTENSION: &str = "info";
+
+/// 一份会话副本（只含 `.info` 明文元数据面；令牌材料不进本结构）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkBuddySessionCopy {
+    /// 副本文件名（如 `workbuddy-desktop.1758...info`；回执来源标记用）。
+    pub file_name: String,
+    pub path: PathBuf,
+    /// 文件修改时刻（Unix 秒；0 = 不可得）。
+    pub modified_unix_seconds: u64,
+    /// 是否客户端当前登录文件（`{auth_id}.info`）。
+    pub is_live: bool,
+    /// 账号 uid（去重键；空 uid 的副本不入本结构）。
+    pub uid: String,
+    /// 账号 uin（12 位数字串；可为空）。
+    pub uin: String,
+    /// auth 段明文元数据（有效期/域/最近刷新时刻）。
+    pub auth: WorkBuddyAuthMeta,
+}
+
+/// 副本发现结果：已排序（当前登录文件优先、其余新→旧）并按 uid 去重。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkBuddySessionDiscovery {
+    /// 每账号一份（同账号多份时取排序最前的那份）。
+    pub copies: Vec<WorkBuddySessionCopy>,
+    /// 解析失败或身份（uid）缺失而跳过的副本份数——坏一份不影响其余。
+    pub skipped_copies: usize,
+}
+
+/// 副本发现（生产路径：登录目录不可解析时返回空结果，不报错）。
+pub fn discover_session_copies(auth_id: &str) -> WorkBuddySessionDiscovery {
+    match auth_dir() {
+        Some(dir) => discover_session_copies_in(&dir, auth_id),
+        None => WorkBuddySessionDiscovery::default(),
+    }
+}
+
+/// 纯路径版本（测试/隔离副本注入用）。
+///
+/// 排序口径（强→弱）：① 当前登录文件（客户端正在写的那个）；② 文件修改
+/// 时刻新者；③ 文件名倒序（保证结果与目录遍历顺序无关，可断言）。
+/// 去重口径：同 uid 只保留排序最前的一份（即「同一账号多份取最新」）。
+pub fn discover_session_copies_in(
+    auth_dir: &Path,
+    auth_id: &str,
+) -> WorkBuddySessionDiscovery {
+    let live_name = format!("{auth_id}.{SESSION_FILE_EXTENSION}");
+    let mut candidates: Vec<(bool, u64, String, PathBuf)> = Vec::new();
+    let Ok(entries) = fs::read_dir(auth_dir) else {
+        return WorkBuddySessionDiscovery::default();
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // 只认 `*.info`：登出标记 `.info.logged-out` 与观察记录
+        // `.info.<hash>.observation.json` 后缀不同，天然被排除。
+        let is_info = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.eq_ignore_ascii_case(SESSION_FILE_EXTENSION))
+            .unwrap_or(false);
+        if !is_info || !path.is_file() {
+            continue;
+        }
+        let Some(file_name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        let modified_unix_seconds = file_modified_unix_seconds(&path);
+        let is_live = file_name.eq_ignore_ascii_case(&live_name);
+        candidates.push((is_live, modified_unix_seconds, file_name, path));
+    }
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.cmp(&a.1))
+            .then(b.2.cmp(&a.2))
+    });
+    let mut discovery = WorkBuddySessionDiscovery::default();
+    let mut seen: Vec<String> = Vec::new();
+    for (is_live, modified_unix_seconds, file_name, path) in candidates {
+        let identity = fs::read_to_string(&path)
+            .ok()
+            .and_then(|content| parse_session_identity(&content).ok());
+        let Some((uid, uin, auth)) = identity else {
+            // 坏文件/形态不符：跳过并计数，不因一份坏副本拖垮整体发现。
+            discovery.skipped_copies += 1;
+            continue;
+        };
+        if seen.iter().any(|seen_uid| seen_uid == &uid) {
+            // 同账号多份：排序已保证首份即最新（当前登录文件最优先）。
+            continue;
+        }
+        seen.push(uid.clone());
+        discovery.copies.push(WorkBuddySessionCopy {
+            file_name,
+            path,
+            modified_unix_seconds,
+            is_live,
+            uid,
+            uin,
+            auth,
+        });
+    }
+    discovery
+}
+
+/// 宽容身份解析（发现用）：只要求 `account.uid` 非空。
+///
+/// 与 [`parse_session_snapshot`] 的差别：不要求 `accounts`/`allAccounts`
+/// 数组——历史副本可能是不完整的会话文档，发现阶段只要能判定「这是哪个
+/// 账号」即可；完整校验留给真正的捕获/切换路径（宁可不做，不可给错）。
+fn parse_session_identity(
+    content: &str,
+) -> Result<(String, String, WorkBuddyAuthMeta), WorkBuddySessionError> {
+    let value: serde_json::Value =
+        serde_json::from_str(content).map_err(|_| WorkBuddySessionError::Malformed)?;
+    if !value.is_object() {
+        return Err(WorkBuddySessionError::Malformed);
+    }
+    let account = value.get("account").cloned().unwrap_or_default();
+    let uid = account
+        .get("uid")
+        .and_then(|uid| uid.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if uid.is_empty() {
+        return Err(WorkBuddySessionError::Malformed);
+    }
+    let uin = account
+        .get("uin")
+        .and_then(|uin| uin.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let auth: WorkBuddyAuthMeta =
+        serde_json::from_value(value.get("auth").cloned().unwrap_or_default())
+            .map_err(|_| WorkBuddySessionError::Malformed)?;
+    Ok((uid, uin, auth))
+}
+
+/// 文件修改时刻（Unix 秒；不可得为 0）。
+fn file_modified_unix_seconds(path: &Path) -> u64 {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
 /// 登录态判定（快照 + 登出标记存在性 + 当前时刻，ms epoch）。
 ///
 /// 语义与客户端 FileAuthenticationStorage.restore 一致：登出标记命中即

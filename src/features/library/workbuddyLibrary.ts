@@ -77,7 +77,11 @@ function filterOf(snapshot: WorkBuddyLibrarySnapshot): AccountFilterView {
   const selected = snapshot.uidFilter === "" ? null : snapshot.uidFilter;
   return {
     testId: "workbuddy-library-uid-filter", label: LIBRARY_TEXTS.wbAccountFilter, allLabel: LIBRARY_TEXTS.wbAllAccounts,
-    options: snapshot.accounts.map((account) => ({ id: account.account_id, label: account.screen_name || LIBRARY_TEXTS.wbAccountFallback })), // WB266-269
+    // P2-2：副本发现来的账号尚未入池、名下不可能有会话，不进过滤选项
+    // （否则用户会看到一个选了也永远为空的档）。
+    options: snapshot.accounts
+      .filter((account) => !account.discovered_from)
+      .map((account) => ({ id: account.account_id, label: account.screen_name || LIBRARY_TEXTS.wbAccountFallback })), // WB266-269
     selected, requiredNote: selected === null ? LIBRARY_TEXTS.wbFilterRequiredNote : null,
   };
 }

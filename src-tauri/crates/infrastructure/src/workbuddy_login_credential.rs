@@ -332,6 +332,135 @@ impl WorkBuddyLoginStore {
     }
 }
 
+// ===== P2-2 多会话副本发现 → 池合并（修「漏账号」）=====
+//
+// 客户端会在登录目录留下带时间戳的历史副本，各自可能持有**不同账号**的
+// 可用凭据。只认 `{auth_id}.info` 单文件会把其余账号挡在池外。
+// 合并纪律（与参考实现 dsh-connect-workbuddy src/auth.ts 的 scanAll 同构）：
+// - **已有账号不覆盖**：池容器里有记录就整条保留（那是带令牌的可用凭据，
+//   发现面只有明文元数据，覆盖等于把可用凭据降级成不可用）；
+// - 只补缺失：副本账号不在池内才作为「新发现」追加，并带来源文件名；
+// - 同一账号多份副本：发现阶段已按「当前登录文件优先、其次 mtime 新者」
+//   排序去重，故合并进来的恒是最新那份；
+// - 坏副本逐份跳过并计数，一份坏文件不使整体发现失败。
+
+/// 池合并结果（P2-2）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkBuddyPoolMerge {
+    /// 合并后的账号清单：池记录在前（既有顺序），新发现账号在后。
+    pub accounts: Vec<WorkBuddyPoolAccount>,
+    /// 新发现（原本不在池内）的账号数。
+    pub discovered_accounts: usize,
+    /// 解析失败而跳过的会话副本份数。
+    pub skipped_copies: usize,
+}
+
+/// 合并后的一条账号。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkBuddyPoolAccount {
+    /// 脱敏摘要（新发现账号的摘要由 `.info` 明文元数据合成，不含令牌）。
+    pub summary: WorkBuddyLoginSummary,
+    /// `Some(文件名)` = 该账号来自副本发现、**尚未入池**；
+    /// `None` = 已在池内（可切换、可签到）。
+    pub discovered_from: Option<String>,
+}
+
+/// 池 + 登录目录副本 → 合并清单（见模块上方 P2-2 合并纪律）。
+pub fn merge_discovered_accounts(
+    store: &WorkBuddyLoginStore,
+    auth_dir: &Path,
+    auth_id: &str,
+) -> Result<WorkBuddyPoolMerge, WorkBuddyLoginStoreError> {
+    merge_pool_summaries(store.list()?, auth_dir, auth_id)
+}
+
+/// 合并内核（池清单已在手时用——避免同一次清单命令扫两遍容器目录）。
+fn merge_pool_summaries(
+    summaries: Vec<WorkBuddyLoginSummary>,
+    auth_dir: &Path,
+    auth_id: &str,
+) -> Result<WorkBuddyPoolMerge, WorkBuddyLoginStoreError> {
+    let existing: Vec<String> = summaries
+        .iter()
+        .map(|summary| summary.account_id.clone())
+        .collect();
+    let discovery = crate::workbuddy_credential::discover_session_copies_in(auth_dir, auth_id);
+    let mut merge = WorkBuddyPoolMerge {
+        accounts: summaries
+            .into_iter()
+            .map(|summary| WorkBuddyPoolAccount {
+                summary,
+                discovered_from: None,
+            })
+            .collect(),
+        discovered_accounts: 0,
+        skipped_copies: discovery.skipped_copies,
+    };
+    for copy in discovery.copies {
+        // 已有账号不覆盖（池内是带令牌的可用凭据）。
+        if existing.iter().any(|account_id| account_id == &copy.uid) {
+            continue;
+        }
+        // 副本之间同账号去重由发现阶段完成；这里再防一次跨阶段重复。
+        if merge
+            .accounts
+            .iter()
+            .any(|account| account.summary.account_id == copy.uid)
+        {
+            continue;
+        }
+        merge.accounts.push(WorkBuddyPoolAccount {
+            summary: discovered_summary(&copy),
+            discovered_from: Some(copy.file_name),
+        });
+        merge.discovered_accounts += 1;
+    }
+    Ok(merge)
+}
+
+/// 便捷入口：登录目录不可解析时只返回池记录（发现面为空，不报错——
+/// 环境缺失不该让整个账号清单失败）。
+pub fn merge_pool_with_session_copies(
+    store: &WorkBuddyLoginStore,
+    auth_id: &str,
+) -> Result<WorkBuddyPoolMerge, WorkBuddyLoginStoreError> {
+    let summaries = store.list()?;
+    let Some(auth_dir) = crate::workbuddy_credential::auth_dir() else {
+        return Ok(WorkBuddyPoolMerge {
+            accounts: summaries
+                .into_iter()
+                .map(|summary| WorkBuddyPoolAccount {
+                    summary,
+                    discovered_from: None,
+                })
+                .collect(),
+            discovered_accounts: 0,
+            skipped_copies: 0,
+        });
+    };
+    merge_pool_summaries(summaries, &auth_dir, auth_id)
+}
+
+/// 副本明文元数据 → 脱敏摘要（令牌字段恒空——发现面不解密、不铸造）。
+///
+/// 时刻口径：有效期取 `auth.expiresAt`（毫秒 → 秒）；
+/// 铸造/更新时刻取副本文件 mtime（发现面唯一可得的「何时见到」信号）。
+fn discovered_summary(copy: &crate::workbuddy_credential::WorkBuddySessionCopy) -> WorkBuddyLoginSummary {
+    let seconds = |ms: Option<u64>| ms.map(|value| value / 1000).unwrap_or(0);
+    WorkBuddyLoginSummary {
+        profile_id: WorkBuddyLoginRecord::profile_id_for(&copy.uid),
+        account_id: copy.uid.clone(),
+        // 昵称为 `$wbEncrypted` 信封（文件面不可读）：留空，前端按兜底标签展示。
+        screen_name: String::new(),
+        domain: copy.auth.domain.clone(),
+        masked_mobile: String::new(),
+        access_token_expires_at_unix_seconds: seconds(copy.auth.expires_at),
+        refresh_token_expires_at_unix_seconds: seconds(copy.auth.refresh_expires_at),
+        minted_at_unix_seconds: copy.modified_unix_seconds,
+        last_updated_at_unix_seconds: copy.modified_unix_seconds,
+    }
+}
+
 /// P17-A1 存量迁移回执（不含任何凭据材料）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorkBuddyLoginMigrationOutcome {
@@ -470,6 +599,7 @@ fn map_key_wrapper_error(error: KeyWrapperError) -> WorkBuddyLoginStoreError {
 mod tests {
     use super::*;
     use crate::key_wrapper::protect;
+    use crate::workbuddy_credential::DEFAULT_AUTH_ID;
     use tempfile::tempdir;
 
     const FIXTURE_UID: &str = "89b16d6b-0549-4e1e-8ced-918b5c8152ae";
@@ -600,6 +730,246 @@ mod tests {
         assert_eq!(
             store.load(&record.profile_id, FIXTURE_UID).err(),
             Some(WorkBuddyLoginStoreError::Invalid)
+        );
+    }
+
+    // ===== P2-2 多会话副本发现 / 池合并 =====
+
+    /// 造一份 .info 会话文档（真机形态：auth 明文元数据 + account.uid）。
+    ///
+    /// 用占位符替换而非 format!：文档本身含大量 JSON 花括号，format! 需要
+    /// 逐一转义，可读性与可维护性都差。
+    fn session_doc(uid: &str, uin: &str, expires_at_ms: u64) -> String {
+        r#"{
+  "auth": {
+    "accessToken": { "$wbEncrypted": 1, "envelope": "x" },
+    "refreshToken": { "$wbEncrypted": 1, "envelope": "x" },
+    "tokenType": "Bearer",
+    "sessionState": "7e57e1c9-9d02-4281-ba26-f61b7e4c655f",
+    "scope": "openid profile offline_access email",
+    "domain": "www.workbuddy.cn",
+    "lastRefreshTime": 1792219259894,
+    "expiresAt": __EXPIRES__,
+    "refreshExpiresAt": __EXPIRES__
+  },
+  "account": { "uid": "__UID__", "uin": "__UIN__" },
+  "accounts": [ { "uid": "__UID__" } ],
+  "allAccounts": [ { "uid": "__UID__" } ]
+}"#
+        .replace("__UID__", uid)
+        .replace("__UIN__", uin)
+        .replace("__EXPIRES__", &expires_at_ms.to_string())
+    }
+
+    /// 写一份副本并钉住 mtime（Unix 秒）——排序断言依赖这个时刻。
+    fn write_copy(dir: &Path, name: &str, content: &str, mtime_unix: u64) {
+        let path = dir.join(name);
+        fs::write(&path, content).expect("write copy");
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime_unix);
+        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(stamp))
+            .expect("set mtime");
+    }
+
+    /// 三份不同账号副本 → 池返回 3 个账号，各自带来源文件名。
+    #[test]
+    fn discovery_merges_three_distinct_accounts() {
+        let root = tempdir().expect("tempdir");
+        let auth_dir = root.path().join("auth");
+        let pool_dir = root.path().join("pool");
+        fs::create_dir_all(&auth_dir).unwrap();
+        let store = WorkBuddyLoginStore::new(&pool_dir);
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.info",
+            &session_doc("uid-a", "330000000001", 1_794_638_459_000),
+            1_800_000_300,
+        );
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1758000000.info",
+            &session_doc("uid-b", "330000000002", 1_794_638_459_000),
+            1_800_000_200,
+        );
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1758000100.info",
+            &session_doc("uid-c", "330000000003", 1_794_638_459_000),
+            1_800_000_100,
+        );
+        let merge = merge_discovered_accounts(&store, &auth_dir, DEFAULT_AUTH_ID).expect("merge");
+        assert_eq!(merge.accounts.len(), 3, "三份不同账号副本应全部进池");
+        assert_eq!(merge.discovered_accounts, 3);
+        assert_eq!(merge.skipped_copies, 0);
+        let mut uids: Vec<&str> = merge
+            .accounts
+            .iter()
+            .map(|account| account.summary.account_id.as_str())
+            .collect();
+        uids.sort_unstable();
+        assert_eq!(uids, vec!["uid-a", "uid-b", "uid-c"]);
+        // 来源标记：新发现账号带文件名，profile_id 仍是 wb-{uid} 惯例。
+        let live = merge
+            .accounts
+            .iter()
+            .find(|account| account.summary.account_id == "uid-a")
+            .expect("uid-a");
+        assert_eq!(
+            live.discovered_from.as_deref(),
+            Some("workbuddy-desktop.info")
+        );
+        assert_eq!(live.summary.profile_id, "wb-uid-a");
+        // 摘要取 auth.expiresAt 毫秒 → 秒，且不含令牌材料。
+        assert_eq!(live.summary.access_token_expires_at_unix_seconds, 1_794_638_459);
+        let json = serde_json::to_string(&live.summary).expect("serialize summary");
+        assert!(!json.contains("$wbEncrypted"));
+    }
+
+    /// 同一账号两份（不同 mtime）→ 只返回 1 个，取最新（mtime 更大者）。
+    #[test]
+    fn discovery_deduplicates_same_account_keeping_newest() {
+        let root = tempdir().expect("tempdir");
+        let auth_dir = root.path().join("auth");
+        fs::create_dir_all(&auth_dir).unwrap();
+        let store = WorkBuddyLoginStore::new(root.path().join("pool"));
+        // 旧副本有效期更早、新副本更晚——去重若取错，有效期断言即暴露。
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1758000000.info",
+            &session_doc("uid-same", "330000000009", 1_794_638_459_000),
+            1_800_000_100,
+        );
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1759000000.info",
+            &session_doc("uid-same", "330000000009", 1_795_000_000_000),
+            1_800_000_900,
+        );
+        let merge = merge_discovered_accounts(&store, &auth_dir, DEFAULT_AUTH_ID).expect("merge");
+        assert_eq!(merge.accounts.len(), 1, "同账号多份只应入池一份");
+        assert_eq!(merge.discovered_accounts, 1);
+        assert_eq!(merge.skipped_copies, 0);
+        assert_eq!(
+            merge.accounts[0].discovered_from.as_deref(),
+            Some("workbuddy-desktop.1759000000.info"),
+            "应保留 mtime 最新的那份"
+        );
+        assert_eq!(
+            merge.accounts[0].summary.access_token_expires_at_unix_seconds,
+            1_795_000_000
+        );
+    }
+
+    /// 当前登录文件与副本同账号时，即使副本 mtime 更新也保留当前登录文件
+    /// （客户端正在写的那个才是活凭据）。
+    #[test]
+    fn discovery_prefers_live_file_over_newer_copy() {
+        let root = tempdir().expect("tempdir");
+        let auth_dir = root.path().join("auth");
+        fs::create_dir_all(&auth_dir).unwrap();
+        let store = WorkBuddyLoginStore::new(root.path().join("pool"));
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.info",
+            &session_doc("uid-live", "330000000010", 1_794_638_459_000),
+            1_800_000_100,
+        );
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1759000000.info",
+            &session_doc("uid-live", "330000000010", 1_795_000_000_000),
+            1_800_000_900,
+        );
+        let merge = merge_discovered_accounts(&store, &auth_dir, DEFAULT_AUTH_ID).expect("merge");
+        assert_eq!(merge.accounts.len(), 1);
+        assert_eq!(
+            merge.accounts[0].discovered_from.as_deref(),
+            Some("workbuddy-desktop.info")
+        );
+    }
+
+    /// 坏文件 1 份 + 好文件 2 份 → 返回 2 个，坏文件被跳过并计数。
+    #[test]
+    fn discovery_skips_broken_copy_and_counts_it() {
+        let root = tempdir().expect("tempdir");
+        let auth_dir = root.path().join("auth");
+        fs::create_dir_all(&auth_dir).unwrap();
+        let store = WorkBuddyLoginStore::new(root.path().join("pool"));
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.info",
+            &session_doc("uid-ok-1", "330000000011", 1_794_638_459_000),
+            1_800_000_300,
+        );
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1758000000.info",
+            &session_doc("uid-ok-2", "330000000012", 1_794_638_459_000),
+            1_800_000_200,
+        );
+        // 坏副本：非 JSON。
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1758000100.info",
+            "{ this is not json",
+            1_800_000_100,
+        );
+        // 干扰文件：登出标记与观察记录不应被当作会话副本。
+        fs::write(
+            auth_dir.join("workbuddy-desktop.info.logged-out"),
+            "2026-10-17T00:00:00.000Z",
+        )
+        .unwrap();
+        fs::write(
+            auth_dir.join("workbuddy-desktop.info.5d63bdd69323e571.observation.json"),
+            "{}",
+        )
+        .unwrap();
+        let merge = merge_discovered_accounts(&store, &auth_dir, DEFAULT_AUTH_ID).expect("merge");
+        assert_eq!(merge.accounts.len(), 2, "坏一份不拖垮其余两份");
+        assert_eq!(merge.discovered_accounts, 2);
+        assert_eq!(merge.skipped_copies, 1, "坏副本应被计数");
+    }
+
+    /// 已有账号不覆盖：池内记录原样保留（副本只补缺失）。
+    #[test]
+    fn merge_never_overwrites_existing_pool_record() {
+        let root = tempdir().expect("tempdir");
+        let auth_dir = root.path().join("auth");
+        fs::create_dir_all(&auth_dir).unwrap();
+        let store = WorkBuddyLoginStore::new(root.path().join("pool"));
+        // 池内已有 uid-pool（带令牌的可用凭据）。
+        let mut record = fixture_record();
+        record.account_id = "uid-pool".to_string();
+        record.profile_id = WorkBuddyLoginRecord::profile_id_for("uid-pool");
+        record.access_token = "pool-access".to_string();
+        store.save(&record).expect("save pool record");
+        // 同一账号的副本（有效期更晚、mtime 更新）——不得覆盖池记录。
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.info",
+            &session_doc("uid-pool", "330000000013", 1_900_000_000_000),
+            1_800_000_900,
+        );
+        write_copy(
+            &auth_dir,
+            "workbuddy-desktop.1758000000.info",
+            &session_doc("uid-new", "330000000014", 1_794_638_459_000),
+            1_800_000_100,
+        );
+        let merge = merge_discovered_accounts(&store, &auth_dir, DEFAULT_AUTH_ID).expect("merge");
+        assert_eq!(merge.accounts.len(), 2);
+        assert_eq!(merge.discovered_accounts, 1, "只有缺失账号算新发现");
+        // 池记录在前且未被改写（有效期仍是容器里的值）。
+        assert_eq!(merge.accounts[0].summary.account_id, "uid-pool");
+        assert_eq!(merge.accounts[0].discovered_from, None);
+        assert_eq!(
+            merge.accounts[0].summary.access_token_expires_at_unix_seconds,
+            record.access_token_expires_at_unix_seconds
+        );
+        assert_eq!(merge.accounts[1].summary.account_id, "uid-new");
+        assert_eq!(
+            merge.accounts[1].discovered_from.as_deref(),
+            Some("workbuddy-desktop.1758000000.info")
         );
     }
 

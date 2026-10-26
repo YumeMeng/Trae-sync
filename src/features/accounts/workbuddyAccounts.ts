@@ -54,6 +54,8 @@ const POOL_SLOTS: Record<LoginSlotState, readonly [string, AccountTone]> = {
 const ARCHIVED: AccountBadgeView = { text: "已归档", tone: "neutral" };
 /** 当前客户端登录账号（旧 L356-357：health.uid 与池 account_id 同源）。 */
 const CURRENT: AccountBadgeView = { text: "使用中", tone: "accent" };
+/** P2-2 副本发现账号（尚未入池）：琥珀=需用户处理，与凭据槽并列不占槽位。 */
+const DISCOVERED: AccountBadgeView = { text: "待保存", tone: "warn" };
 // 排序档键与文案逐字抄 shared/account/AccountListControls（本文件不 import UI 组件）。
 const SORT_KEYS = ["added", "name", "checkin"] as const;
 const SORT_LABELS = { added: "添加顺序", name: "名称", checkin: "签到状态" } as const;
@@ -94,23 +96,31 @@ function poolRow(account: WorkBuddyAccountEntryDto, snapshot: WorkBuddyAccountsS
   })];
   const current = snapshot.sessionHealth !== null && snapshot.sessionHealth.uid === account.account_id;
   const overviewRow = overviewOf(snapshot, account.profile_id);
+  // P2-2：副本发现来的账号尚未入池（只有明文元数据，没有可用令牌），
+  // 标记「待保存」并禁用切号——把用户引到「保存当前登录账号」这条唯一可行路径。
+  const discovered = Boolean(account.discovered_from);
   return {
-    id: account.profile_id, displayName: workbuddyDisplayName(account), archived: account.archived,
+    // 发现来的账号没有可用昵称（.info 的 nickname 是加密信封），统一给可理解的
+    // 自然语言标签；具体是哪一份由 meta 行的「更新于」时间区分。
+    id: account.profile_id, displayName: discovered ? "未保存的账号" : workbuddyDisplayName(account), archived: account.archived,
     // 行「使用中」= 当前客户端登录账号（health.uid 与池 account_id 同源）；页面据此给不可见锚点。
     current,
     subtitle: metaFor(account, overviewRow),
-    badges: [...(CAPS.archiveTag && account.archived ? [ARCHIVED] : []), { text: slot[0], tone: slot[1] }, ...(current ? [CURRENT] : [])],
+    badges: [...(CAPS.archiveTag && account.archived ? [ARCHIVED] : []), { text: slot[0], tone: slot[1] },
+      ...(discovered ? [DISCOVERED] : []), ...(current ? [CURRENT] : [])],
     metrics: CAPS.creditsColumn ? [balanceMetric(overviewRow)] : [],
     // 当前账号渲染「使用中」chip 替代动作（旧 SharedAccountEntry L89-104 同语义）。
     actions: current ? [] : [{
       id: `workbuddy-switch-${account.profile_id}`, label: "切换到此账号", kind: "primary",
-      disabled: snapshot.busy.switching || snapshot.busy.preview ? { reason: "切换正在进行中" } : undefined,
+      disabled: discovered
+        ? { reason: "该账号还没保存，先在客户端登录它再点「保存当前登录账号」" }
+        : snapshot.busy.switching || snapshot.busy.preview ? { reason: "切换正在进行中" } : undefined,
     }],
   };
 }
 
 /** 页头（旧 L458-528）：刷新 / 刷新登录凭据 / 健康检测 / 保存当前登录账号 / 添加账号（等待中可取消）。 */
-function headerFor(snapshot: WorkBuddyAccountsSnapshot, poolCount: number): AccountsView["header"] {
+function headerFor(snapshot: WorkBuddyAccountsSnapshot, savedCount: number): AccountsView["header"] {
   const { busy } = snapshot;
   const wait = busy.loading || busy.capturing || busy.login;
   // 客户端未登录时捕获必然失败（旧 L321）：UI 提前禁用并给原因。
@@ -118,7 +128,8 @@ function headerFor(snapshot: WorkBuddyAccountsSnapshot, poolCount: number): Acco
   const actions: AccountActionView[] = [
     { id: "workbuddy-refresh", label: ACCOUNT_TEXTS.refreshLocal, kind: "ghost", disabled: busy.refreshing || busy.loading ? { reason: "正在读取账号信息" } : undefined },
     { id: "workbuddy-renew-credentials", label: "刷新登录凭据", kind: "ghost",
-      disabled: busy.renewing || busy.loading || poolCount === 0 ? { reason: poolCount === 0 ? "还没有已保存的账号" : "刷新正在进行中" } : undefined },
+      // P2-2：续期按池记录定位，副本发现账号不算「已保存」——只靠发现账号时按钮仍禁用。
+      disabled: busy.renewing || busy.loading || savedCount === 0 ? { reason: savedCount === 0 ? "还没有已保存的账号" : "刷新正在进行中" } : undefined },
     { id: "workbuddy-deep-health-button", label: ACCOUNT_TEXTS.healthCheck, kind: "ghost", disabled: busy.health || busy.loading ? { reason: "健康检测正在进行中" } : undefined },
     { id: "workbuddy-capture-button", label: "保存当前登录账号", kind: "ghost",
       disabled: captureBlocked ? { reason: "WorkBuddy 客户端当前未登录，请先在客户端中登录" } : wait ? { reason: "登录或保存正在进行中" } : undefined },
@@ -148,7 +159,7 @@ export function buildWorkBuddyAccountsView(snapshot: WorkBuddyAccountsSnapshot):
     ? [...snapshot.pool].sort((a, b) => workbuddyDisplayName(a).localeCompare(workbuddyDisplayName(b), "zh-Hans-CN"))
     : snapshot.pool;
   return {
-    header: headerFor(snapshot, snapshot.pool.length),
+    header: headerFor(snapshot, snapshot.pool.filter((account) => !account.discovered_from).length),
     // 旧页面无摘要指标行：计数走骨架 section-caption（旧 L539），诚实留 null。
     stats: null,
     filters: filtersFor(snapshot),

@@ -205,6 +205,8 @@ export interface WorkBuddyLoginSummaryDto {
   readonly refresh_token_expires_at_unix_seconds: number;
   readonly minted_at_unix_seconds: number;
   readonly last_updated_at_unix_seconds: number;
+  /** P2-2：非空 = 由登录目录会话副本新发现、尚未入池（见账号条目同名字段）。 */
+  readonly discovered_from?: string | null;
 }
 
 /**
@@ -227,6 +229,12 @@ export interface WorkBuddyAccountEntryDto {
   readonly archived: boolean;
   /** 脱敏手机号（服务端预脱敏形态如 133****1304，直显不二次脱敏；空串 = 未采集）。 */
   readonly masked_phone: string;
+  /**
+   * P2-2 来源标记：非空 = 该账号由客户端登录目录里的历史会话副本
+   * （`workbuddy-desktop.<stamp>.info`）新发现、**尚未保存进池**；
+   * null/缺省 = 已在池内（可切换/签到）。文件名为技术细节，不进主视野。
+   */
+  readonly discovered_from?: string | null;
 }
 
 /** WorkBuddy 账号彻底删除回执（单次确认入口；只报计数与缺失清单，脱敏）。 */
