@@ -22,9 +22,15 @@
 //      use*.ts(x)，或位于任意 hooks/ 目录下的源码文件）> 150 行。宪章把上限写成
 //      「自定义 hook 150 行 / 拆分为组合 hook」——hook 一旦兼做数据装配、副作用
 //      编排与返回值整形三件事，就很难单测，也难在页面间复用。
-//   8. feature 目录文件数（宪章 §3，FIX-10）：src/features/<name>/ 递归文件
-//      > 25 个。目录膨胀是「同一份 UI 在两个 feature 各写一遍」的兜底信号
-//      （宪章 §4.6 明说靠目录预算兜底）。
+//   8. feature 目录直属文件数（宪章 §3，FIX-10 / FIX-GUARD-1）：src/features/
+//      下每个目录（feature 根目录与任意层级子目录各自独立）**直属文件** > 25 个。
+//      目录膨胀是「同一份 UI 在两个 feature 各写一遍」的兜底信号（宪章 §4.6
+//      明说靠目录预算兜底）。
+//      口径要点（FIX-GUARD-1 修正）：只数该目录的直接子文件，子目录不并入父
+//      目录计数、而是自己单独成一条预算。旧口径递归统计整棵子树，导致「往
+//      components/ 加一个文件父目录 +1」——拆子目录完全无法减压，规则反而
+//      逼人把功能塞进大文件，与「防止上帝文件」的本意相反（实证：library
+//      36 文件零余量，纯工厂只能塞进既有文件）。
 //   9. ui 组件行数预算（宪章 §3 / Standards M-11，FIX-16）：src/ui/**/*.tsx
 //      单文件 > 80 行。ui/ 是 L1 纯展示层，「超过 80 行说明它承载了业务」——
 //      业务一旦渗进 ui/，两个 feature 就无法各自演进该组件。
@@ -61,7 +67,9 @@ const EXCEPTIONS_FILE = "docs/architecture/exceptions.md";
 const LINE_BUDGET = 300;
 // hook 行数预算（宪章 §3 / Standards M-11，FIX-10）。
 const HOOK_LINE_BUDGET = 150;
-// 单个 feature 目录文件数预算（宪章 §3，FIX-10）。
+// 单个目录直属文件数预算（宪章 §3，FIX-10 / FIX-GUARD-1）。
+// 口径：只数该目录的直接子文件；子目录不并入父目录，而是各自独立成一条预算。
+// feature 根目录与其下任意层级子目录共用同一上限（默认 25）。
 const FEATURE_FILE_BUDGET = 25;
 // ui 组件行数预算（宪章 §3 / Standards M-11，FIX-16）：L1 纯展示层。
 const UI_COMPONENT_LINE_BUDGET = 80;
@@ -76,10 +84,11 @@ const FUNCTION_LINE_BUDGET = 60;
 const HOOK_SCAN_ROOTS = ["src/features", "src/hooks"];
 // hook 判定：文件名 use*.ts(x)，或位于任意 hooks/ 目录下的源码文件。
 const HOOK_FILE_RE = /^use[A-Za-z0-9_-]*\.(?:ts|tsx)$/;
-// feature 目录预算的扫描根（<root>/<name>/ 递归计文件）。
+// feature 目录预算的扫描根（<root>/<name>/ 及其下每个子目录各计一次直属文件）。
 const FEATURE_DIR = "src/features";
-// 幅度型规则：基线登记的是「当前超标幅度」（hook 行数 / 目录文件数），
-// 幅度变大即视为新增债务（例如 accounts 40 文件 → 41 文件必须报错）。
+// 幅度型规则：基线登记的是「当前超标幅度」（hook 行数 / 目录直属文件数），
+// 幅度变大即视为新增债务（例如 accounts/components 28 → 29 必须报错）。
+// 目录预算自 FIX-GUARD-1 起按「每个目录一条」记账，父目录与子目录互不牵连。
 const MAGNITUDE_RULES = new Set([
   "hook-line-budget",
   "feature-dir-budget",
@@ -128,7 +137,7 @@ const RULES = {
   "component-invoke": "组件内直接 invoke(",
   "viewport-min-height": "min-height 视口真源唯一（仅 " + VIEWPORT_MIN_HEIGHT_OWNER + "）",
   "hook-line-budget": "hook 行数预算（上限 " + HOOK_LINE_BUDGET + " 行）",
-  "feature-dir-budget": "feature 目录文件数（上限 " + FEATURE_FILE_BUDGET + " 个）",
+  "feature-dir-budget": "feature 目录直属文件数（上限 " + FEATURE_FILE_BUDGET + " 个，子目录独立计数）",
   "ui-component-line-budget": "ui 组件行数预算（上限 " + UI_COMPONENT_LINE_BUDGET + " 行）",
   "function-line-budget": "单函数行数预算（上限 " + FUNCTION_LINE_BUDGET + " 行，渲染函数告警）",
 };
@@ -155,8 +164,9 @@ const CROSS_FEATURE_RE = /(?:from\s+|import\s*\(\s*)["']([^"']*\bfeatures\/[a-z-
 // ============================================================================
 
 /**
- * 列出目录下源码文件（绝对路径，排序稳定）；目录缺失时 missing = true。
- * extensions 传 null 表示不过滤扩展名（目录预算要数「所有文件」）。
+ * 递归列出目录下源码文件（绝对路径，排序稳定）；目录缺失时 missing = true。
+ * extensions 传 null 表示不过滤扩展名。
+ * 注意：目录预算**不用**本函数（FIX-GUARD-1 起只数直属文件，见 listDirectFiles）。
  */
 function listFiles(dirRel, extensions) {
   const absDir = join(ROOT, dirRel);
@@ -175,6 +185,30 @@ function listFiles(dirRel, extensions) {
     }
   }
   return { files: files.sort(), missing: false };
+}
+
+/**
+ * 列出目录的**直属**文件（不递归）与直属子目录名；目录缺失时 missing = true。
+ *
+ * 目录预算专用（FIX-GUARD-1）：递归会把子目录的文件全部并进父目录计数，于是
+ * 「往 components/ 加一个文件」让父目录 +1、拆子目录完全无法减压。直属口径
+ * 让父子目录各自独立记账，拆子目录才真的能减父目录的压力。
+ * extensions 传 null 表示不过滤扩展名（目录预算要数「所有文件」）。
+ */
+function listDirectFiles(dirRel, extensions) {
+  const absDir = join(ROOT, dirRel);
+  if (!existsSync(absDir)) return { files: [], subdirs: [], missing: true };
+  const files = [];
+  const subdirs = [];
+  for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    if (entry.isDirectory()) {
+      subdirs.push(entry.name);
+    } else if (entry.isFile() && (!extensions || extensions.has(extname(entry.name).toLowerCase()))) {
+      files.push(join(absDir, entry.name));
+    }
+  }
+  return { files: files.sort(), subdirs: subdirs.sort(), missing: false };
 }
 
 /** 仓库相对路径（统一 posix 分隔符，基线跨平台可比）。 */
@@ -512,13 +546,21 @@ function runHookLineBudget(scanned) {
 }
 
 /**
- * feature 目录文件数预算（宪章 §3，FIX-10）：src/features/<name>/ 递归 > 25 个。
+ * 目录直属文件数预算（宪章 §3，FIX-10 / FIX-GUARD-1）：src/features/ 下**每个**
+ * 目录（feature 根目录 + 其下任意层级子目录）的直属文件 > 25 个。
  *
- * 计数口径 = 目录下所有文件（含样式/测试夹具；隐藏文件与 node_modules 跳过）。
- * 只数源码会让「CSS 与 fixture 塞满目录」这种真实膨胀隐形；宪章写的是
- * 「单个 feature 目录 25 文件」，按文件数理解。
+ * 计数口径（FIX-GUARD-1 修正）：
+ *   - 只数该目录的**直接子文件**（含样式/测试夹具；隐藏文件与 node_modules 跳过）；
+ *     只数源码会让「CSS 与 fixture 塞满目录」这种真实膨胀隐形。
+ *   - **子目录不并入父目录计数**，而是自己单独成一条预算（键 = 该子目录路径）。
+ * 为什么要改：旧口径递归统计整棵子树，于是往 components/ 加一个文件会让
+ * feature 根目录 +1——拆子目录非但不减压，反而同样触发父目录违规，规则实际
+ * 逼人把功能塞进大文件，与「防止上帝文件」的本意相反（实证：library 递归 36
+ * 文件、零余量，纯工厂无处可放，只能塞进既有文件）。
+ * 新口径同时保留「不许无限平铺」的约束：子目录自己的直属文件同样受 25 上限。
  *
- * 幅度型基线：登记的是当前文件数（例如 accounts 40），目录再涨到 41 即新增。
+ * 幅度型基线：登记的是该目录当前直属文件数（例如 accounts/components 28），
+ * 该目录再涨到 29 即新增；父目录与子目录各自独立比对，互不牵连。
  */
 function runFeatureDirBudget(scanned) {
   const absFeatures = join(ROOT, FEATURE_DIR);
@@ -530,12 +572,29 @@ function runFeatureDirBudget(scanned) {
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
     .map((entry) => entry.name)
     .sort();
-  scanned.push({ dir: FEATURE_DIR, count: names.length, missing: false, featureDir: true });
+  // 广度优先展开：feature 根目录与其下每个子目录都作为独立条目参与预算。
+  const dirs = [];
+  let totalDirect = 0;
   for (const name of names) {
-    const dirRel = FEATURE_DIR + "/" + name;
-    const { files } = listFiles(dirRel, null);
-    if (files.length > FEATURE_FILE_BUDGET) {
-      record(dirRel, 1, "feature-dir-budget", "共 " + files.length + " 个文件（上限 " + FEATURE_FILE_BUDGET + "）", files.length);
+    const queue = [FEATURE_DIR + "/" + name];
+    while (queue.length > 0) {
+      const dirRel = queue.shift();
+      const { files, subdirs } = listDirectFiles(dirRel, null);
+      dirs.push({ dirRel, count: files.length });
+      totalDirect += files.length;
+      for (const sub of subdirs) queue.push(dirRel + "/" + sub);
+    }
+  }
+  scanned.push({ dir: FEATURE_DIR, count: totalDirect, missing: false, featureDir: true });
+  for (const { dirRel, count } of dirs) {
+    if (count > FEATURE_FILE_BUDGET) {
+      record(
+        dirRel,
+        1,
+        "feature-dir-budget",
+        "直属 " + count + " 个文件（上限 " + FEATURE_FILE_BUDGET + "，子目录另计）",
+        count,
+      );
     }
   }
 }

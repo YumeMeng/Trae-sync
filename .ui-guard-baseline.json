@@ -1,16 +1,9 @@
 {
   "version": 2,
   "generatedBy": "scripts/ui-guard.mjs --update-baseline",
-  "note": "UI-CHARTER §3/§4 债务基线。计数型规则按「文件 + 规则」计数；幅度型规则（hook-line-budget / feature-dir-budget）登记当前超标幅度 budget，只允许收敛。note 字段写超标原因。债务只允许收敛；新增违规必须修掉或按宪章 §8 登记例外，禁止重写基线掩盖。",
-  "totalViolations": 48,
+  "note": "UI-CHARTER §3/§4 债务基线。计数型规则按「文件 + 规则」计数；幅度型规则（hook-line-budget / feature-dir-budget / ui-component-line-budget / function-line-budget）登记当前超标幅度 budget，只允许收敛。function-line-budget 额外带 scope（函数名），使同文件多个超标函数各自记账。note 字段写超标原因与建议拆分方式。债务只允许收敛；新增违规必须修掉或按宪章 §8 登记例外，禁止重写基线掩盖。",
+  "totalViolations": 47,
   "entries": [
-    {
-      "file": "src/features/accounts",
-      "rule": "feature-dir-budget",
-      "count": 1,
-      "budget": 40,
-      "note": "待拆分：账号 feature 一个目录装了「池（账号列表）/ 详情 / OAuth 登录 / 三种切号」四域，40 文件里 21 个 hook + 18 个组件 + 1 个页面。建议按 detail/（详情子域）与 pool/（池子域）拆子目录或拆 feature，退出条件：目录 ≤25 文件。"
-    },
     {
       "file": "src/features/accounts/AccountsPage.tsx",
       "rule": "function-line-budget",
@@ -18,6 +11,13 @@
       "count": 1,
       "budget": 234,
       "note": "待拆分：234 行里 122 行是 JSX、112 行是逻辑（14 个 useState/useCallback + 三处数据装配 + 筛选排序派生）。建议把「筛选/排序/可见行」派生抽 useAccountsFilterSort，「本地刷新 + 保留位」抽 useAccountsPageData，页面只留 JSX 编排，退出条件：逻辑 ≤60 行。"
+    },
+    {
+      "file": "src/features/accounts/components",
+      "rule": "feature-dir-budget",
+      "count": 1,
+      "budget": 28,
+      "note": "FIX-GUARD-1 新口径（直属文件）下重算：accounts 根目录直属 12 文件已合规，压力全部集中在 components/ 这一个平铺目录——直属 28 文件 = 14 个 hook（useAccount*/useDetail*/useRow*/usePool* 等）+ 14 个组件。旧口径把 40 个文件（递归）记在根目录名下，导致「拆子目录」既不能给根目录减压、又会让 components/ 继续涨。建议按子域拆成 components/detail/（详情面：AccountDetailPage、Detail* 三件、useDetail*）、components/pool/（池面：AccountsHeader/Rows/ListControls、useRow*/usePool*）、components/login/（AccountLoginDialog、useAccountLogin*、useCredentialRefresh*），每个子目录直属文件 ≤25。新口径下这样拆父目录计数会真实下降，属有效减压。"
     },
     {
       "file": "src/features/accounts/components/useAccountActions.ts",
@@ -243,11 +243,11 @@
       "note": "待拆分：135 行里 70 行 JSX、65 行逻辑（主环境与子环境两条数据面 + 收编弹层装配）。建议抽 useEnvironmentPageData，页面只留 JSX 编排。"
     },
     {
-      "file": "src/features/library",
+      "file": "src/features/library/components",
       "rule": "feature-dir-budget",
       "count": 1,
-      "budget": 36,
-      "note": "待拆分：库 feature 同时承载 TRAE 与 WorkBuddy 两个产品面 + 插件/合并/归档四组，36 文件里 17 个 hook。建议按 library/trae/ 与 library/workbuddy/ 拆子目录，退出条件：目录 ≤25 文件。"
+      "budget": 27,
+      "note": "FIX-GUARD-1 新口径（直属文件）下重算：library 根目录直属 9 文件已合规，压力在 components/ 一个平铺目录——直属 27 文件 = 11 个 hook（useLibrary*/usePlugin*/useArchive*/useTrae*/useWb* 等）+ 16 个组件（会话树、查看器、插件页、合并/删除弹层等）。旧口径把 36 文件（递归）记在根目录，正是「零余量、纯工厂只能塞进既有文件」的成因。建议按产品与子域拆 components/trae/（LibraryTree、LibraryListControls、LibrarySessionsBody、useTraeLibrary）、components/workbuddy/（WbCheckupCard、MessageFlow、useWbLibrary）、components/plugin/（LibraryPluginTab、usePluginTab、usePluginActions），每个子目录直属文件 ≤25。"
     },
     {
       "file": "src/features/library/components/useArchiveActions.ts",
@@ -278,14 +278,6 @@
       "count": 1,
       "budget": 170,
       "note": "待拆分：TRAE 批量删除+归档 与 WB 软删+彻底删 四条链合一，建议按产品拆 useTraeDeleteActions / useWbDeleteActions；主 hook 本体 108 行。"
-    },
-    {
-      "file": "src/features/library/components/useMergeActions.ts",
-      "rule": "function-line-budget",
-      "scope": "useMergeActions",
-      "count": 1,
-      "budget": 100,
-      "note": "待拆分：候选组计算、确认弹层会话、执行三件事合一，建议拆 useMergeCandidates + useMergeRun。"
     },
     {
       "file": "src/features/library/components/usePluginTab.ts",
