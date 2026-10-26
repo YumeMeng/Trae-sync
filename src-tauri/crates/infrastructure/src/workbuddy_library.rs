@@ -52,6 +52,10 @@ pub enum WorkBuddyLibraryError {
     CommittedNeedsAttention,
     /// 归并参数无效（无变体 / 规范 cwd 在变体集合中）。
     MergeInvalid,
+    /// 归并目标解析不到库内任何真实 cwd（P0-1：入参既非库内 cwd、转义名也对不上）。
+    MergeTargetUnresolved,
+    /// 归并目标解析到多个不同真实 cwd（转义规则非单射，不得随手取一个）。
+    MergeTargetAmbiguous,
 }
 
 impl WorkBuddyLibraryError {
@@ -65,6 +69,8 @@ impl WorkBuddyLibraryError {
             Self::CommitOutcomeUnknown => "wb_library_commit_outcome_unknown",
             Self::CommittedNeedsAttention => "wb_library_committed_needs_attention",
             Self::MergeInvalid => "wb_library_merge_invalid",
+            Self::MergeTargetUnresolved => "workbuddy_merge_target_unresolved",
+            Self::MergeTargetAmbiguous => "workbuddy_merge_target_ambiguous",
         }
     }
 }
@@ -689,6 +695,75 @@ pub struct MergeCwdOutcome {
     pub missing_body_files: usize,
     /// 目标位置已有同名正文而放弃迁移的会话 ID（不覆盖——冲突如实报告）。
     pub conflict_body_files: Vec<String>,
+    /// **解析后的真实规范 cwd**（P0-1：入参可能是转义目录名，回执只给真实路径，
+    /// 前端据此展示，不把转义名当项目名）。
+    pub canonical_cwd: String,
+}
+
+/// 归并入参解析结果（P0-1）：入参可能是体检候选里的**转义目录名**，也可能是
+/// 原始 cwd；这里统一解析为库内真实存在的 cwd。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedMergeTargets {
+    /// 解析后的真实规范 cwd。
+    canonical_cwd: String,
+    /// 解析后的真实变体 cwd（去重、非空、不含 canonical）。
+    variant_cwds: Vec<String>,
+}
+
+/// 归并入参解析（P0-1 修法核心）。
+///
+/// 匹配条件（逐值）：`db_cwd == input` 或 `escape_cwd_dir(db_cwd) == input`——
+/// 前者让原始 cwd 入参行为不变，后者让体检候选的转义目录名入参真正命中。
+/// 解析不到任何 cwd → `MergeTargetUnresolved`（**不得静默 Ok**）；
+/// 单值解析到多个不同 cwd → `MergeTargetAmbiguous`（转义非单射，不随手取一个）。
+fn resolve_merge_targets(
+    conn: &Connection,
+    canonical_input: &str,
+    variant_inputs: &[String],
+) -> Result<ResolvedMergeTargets, WorkBuddyLibraryError> {
+    // 库内真实 cwd 全集（只取 local——归并只动 local 行，cloud 红线不碰）。
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT cwd FROM sessions WHERE transport = 'local'")
+        .map_err(|_| WorkBuddyLibraryError::ReadFailed)?;
+    let db_cwds: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|_| WorkBuddyLibraryError::ReadFailed)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| WorkBuddyLibraryError::ReadFailed)?
+        .into_iter()
+        .filter(|cwd| !cwd.trim().is_empty())
+        .collect();
+
+    let resolve_one = |input: &str| -> Result<String, WorkBuddyLibraryError> {
+        let mut hits: Vec<String> = db_cwds
+            .iter()
+            .filter(|db_cwd| db_cwd.as_str() == input || escape_cwd_dir(db_cwd) == input)
+            .cloned()
+            .collect();
+        hits.sort();
+        hits.dedup();
+        match hits.len() {
+            0 => Err(WorkBuddyLibraryError::MergeTargetUnresolved),
+            1 => Ok(hits.remove(0)),
+            _ => Err(WorkBuddyLibraryError::MergeTargetAmbiguous),
+        }
+    };
+
+    let canonical_cwd = resolve_one(canonical_input)?;
+    let mut variant_cwds: Vec<String> = Vec::with_capacity(variant_inputs.len());
+    for input in variant_inputs {
+        let resolved = resolve_one(input)?;
+        // 不同写法解析到同一真实 cwd：去重；与 canonical 同一实体则无归并意义。
+        if resolved != canonical_cwd && !variant_cwds.contains(&resolved) {
+            variant_cwds.push(resolved);
+        }
+    }
+    if variant_cwds.is_empty() {
+        // 变体全部解析到规范 cwd 自身 = 入参自相矛盾（没有任何会话可归并）。
+        return Err(WorkBuddyLibraryError::MergeInvalid);
+    }
+    variant_cwds.sort();
+    Ok(ResolvedMergeTargets { canonical_cwd, variant_cwds })
 }
 
 /// cwd 归并（**破坏性写前纪律：组合根必须先让客户端完全退出**）。
@@ -699,18 +774,24 @@ pub struct MergeCwdOutcome {
 /// 失败如实报告（库已归并，文件残留由体检/重跑兜底）。
 pub fn merge_cwd_projects(
     data_root: &Path,
-    canonical_cwd: &str,
-    variant_cwds: &[String],
+    canonical_input: &str,
+    variant_inputs: &[String],
 ) -> Result<MergeCwdOutcome, WorkBuddyLibraryError> {
-    if canonical_cwd.trim().is_empty()
-        || variant_cwds.is_empty()
-        || variant_cwds.iter().any(|cwd| cwd == canonical_cwd)
+    if canonical_input.trim().is_empty()
+        || variant_inputs.is_empty()
+        || variant_inputs.iter().any(|cwd| cwd == canonical_input)
     {
         return Err(WorkBuddyLibraryError::MergeInvalid);
     }
     let db = db_path(data_root);
     validate_schema(&db).map_err(|_| WorkBuddyLibraryError::SchemaInvalid)?;
     let conn = open_readwrite(&db)?;
+    // P0-1：入参可能是体检候选里的转义目录名（前端原样透传）。先解析成库内
+    // 真实 cwd，再执行原有迁移；解析失败明确报错，绝不静默返回 moved=0。
+    let ResolvedMergeTargets { canonical_cwd, variant_cwds } =
+        resolve_merge_targets(&conn, canonical_input, variant_inputs)?;
+    let canonical_cwd = canonical_cwd.as_str();
+    let variant_cwds = variant_cwds.as_slice();
     let affected: Vec<(String, String)> = run_archive_transaction(
         &conn,
         || WorkBuddyLibraryError::WriteFailed,
@@ -823,6 +904,7 @@ pub fn merge_cwd_projects(
         moved_body_files: moved_files,
         missing_body_files: missing_files,
         conflict_body_files: conflicts,
+        canonical_cwd: canonical_cwd.to_string(),
     })
 }
 
@@ -1274,6 +1356,235 @@ mod tests {
             .join(escape_cwd_dir("D:/work/Trae-sync"))
             .join("b1.jsonl")
             .is_file());
+    }
+
+    /// **修复前实现副本（P0-1 对照基准）**：逐字保留修复前的匹配与写路径
+    /// （`WHERE cwd IN (入参)`，无解析步骤），只在测试里用来取「修复前」行为证据。
+    fn legacy_merge_cwd_before_fix(
+        data_root: &Path,
+        canonical_cwd: &str,
+        variant_cwds: &[String],
+    ) -> Result<MergeCwdOutcome, WorkBuddyLibraryError> {
+        let db = db_path(data_root);
+        let conn = open_readwrite(&db)?;
+        let affected: Vec<(String, String)> = run_archive_transaction(
+            &conn,
+            || WorkBuddyLibraryError::WriteFailed,
+            |tx| -> Result<Vec<(String, String)>, WorkBuddyLibraryError> {
+                let transport_param = variant_cwds.len() + 1;
+                let sql = format!(
+                    "SELECT id, cwd FROM sessions WHERE cwd IN ({}) \
+                     AND transport = ?{transport_param}",
+                    numbered_placeholders(variant_cwds.len(), 1)
+                );
+                let mut params: Vec<rusqlite::types::Value> = variant_cwds
+                    .iter()
+                    .cloned()
+                    .map(rusqlite::types::Value::Text)
+                    .collect();
+                params.push(rusqlite::types::Value::Text("local".to_string()));
+                let mut stmt = tx
+                    .prepare(&sql)
+                    .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
+                let affected: Vec<(String, String)> = stmt
+                    .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(|_| WorkBuddyLibraryError::WriteFailed)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
+                let canonical_param = variant_cwds.len() + 1;
+                tx.execute(
+                        &format!(
+                            "UPDATE sessions SET cwd = ?{canonical_param} \
+                             WHERE cwd IN ({}) AND transport = 'local'",
+                            numbered_placeholders(variant_cwds.len(), 1)
+                        ),
+                        rusqlite::params_from_iter(
+                            variant_cwds
+                                .iter()
+                                .chain(std::iter::once(&canonical_cwd.to_string()))
+                                .map(String::as_str),
+                        ),
+                    )
+                    .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
+                Ok(affected)
+            },
+            || WorkBuddyLibraryError::CommitOutcomeUnknown,
+            |_conn, _affected| Ok(()),
+        )?;
+        Ok(MergeCwdOutcome {
+            moved_sessions: affected.len(),
+            moved_body_files: 0,
+            missing_body_files: 0,
+            conflict_body_files: Vec::new(),
+            canonical_cwd: canonical_cwd.to_string(),
+        })
+    }
+
+    /// **P0-1 核心证据（修复前 vs 修复后，同一入参、同一 fixture）**：
+    /// 入参 = 体检候选里的转义目录名（前端原样透传）。
+    /// - 修复前副本：affected 恒空 → moved_sessions=0，**却仍返回 Ok**（UI 报「已归并 0 条」）；
+    /// - 修复后实现：同一入参解析为真实 cwd → 真正改挂，且库内只剩规范 cwd。
+    #[test]
+    fn merge_cwd_before_fix_moves_nothing_and_after_fix_moves_all() {
+        // ---- 修复前：同一 fixture 上跑旧实现副本 ----
+        let before = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(before.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/work/Trae-sync", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/work/trae-sync", "local", None, 11);
+        }
+        let candidate = read_library_checkup(before.path()).unwrap().cwd_merge_candidates[0].clone();
+        assert_eq!(
+            candidate,
+            vec![
+                escape_cwd_dir("D:/work/Trae-sync"),
+                escape_cwd_dir("D:/work/trae-sync")
+            ],
+            "候选存的是转义目录名（前端原样透传的就是这两个值）"
+        );
+        let legacy =
+            legacy_merge_cwd_before_fix(before.path(), &candidate[0], &candidate[1..].to_vec())
+                .expect("修复前实现返回 Ok——这正是缺陷：无效果却报成功");
+        assert_eq!(legacy.moved_sessions, 0, "修复前：转义名入参 → moved_sessions=0");
+        assert_eq!(legacy.moved_body_files, 0);
+        // 库内两行 cwd 原样未动。
+        let conn = Connection::open(&db_path(before.path())).unwrap();
+        let untouched: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sessions \
+                 WHERE cwd IN ('D:/work/Trae-sync', 'D:/work/trae-sync')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(untouched, 2, "修复前：一行都没有归并");
+
+        // ---- 修复后：同一入参（同一候选组），走真实实现 ----
+        let after = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(after.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/work/Trae-sync", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/work/trae-sync", "local", None, 11);
+        }
+        let fixed =
+            merge_cwd_projects(after.path(), &candidate[0], &candidate[1..].to_vec()).unwrap();
+        assert_eq!(fixed.moved_sessions, 1, "修复后：变体名下 1 行被改挂（a2）");
+        assert_eq!(fixed.canonical_cwd, "D:/work/Trae-sync", "回执给解析后的真实 cwd");
+        let conn = Connection::open(&db_path(after.path())).unwrap();
+        let cwds: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT DISTINCT cwd FROM sessions WHERE transport = 'local'")
+                .unwrap();
+            stmt.query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(cwds, vec!["D:/work/Trae-sync"], "修复后：库内只剩真实规范 cwd");
+    }
+
+
+    /// 入参是体检候选里的**转义目录名**（真实 UI 路径）：必须解析为库里真实 cwd 后再迁移。
+    #[test]
+    fn merge_cwd_resolves_escaped_names_from_checkup_candidates() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/work/Trae-sync", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/work/trae-sync", "local", None, 11);
+            insert_session(&conn, "b1", UID_B, "D:/work/trae-sync", "local", None, 12);
+        }
+        write_body(temp.path(), "D:/work/Trae-sync", "a1", "{}");
+        write_body(temp.path(), "D:/work/trae-sync", "a2", "{}");
+        write_body(temp.path(), "D:/work/trae-sync", "b1", "{}");
+        let report = read_library_checkup(temp.path()).unwrap();
+        let candidate = report.cwd_merge_candidates[0].clone();
+        let outcome =
+            merge_cwd_projects(temp.path(), &candidate[0], &candidate[1..].to_vec()).unwrap();
+        assert_eq!(outcome.moved_sessions, 2, "变体名下 local 行（跨账号）全部改挂");
+        assert_eq!(outcome.canonical_cwd, "D:/work/Trae-sync", "回执给解析后的真实 cwd");
+        assert_eq!(outcome.moved_body_files, 2);
+        let conn = Connection::open(&db_path(temp.path())).unwrap();
+        let cwds: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT DISTINCT cwd FROM sessions WHERE transport = 'local'")
+                .unwrap();
+            stmt.query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(cwds, vec!["D:/work/Trae-sync"], "库内只剩真实规范 cwd");
+    }
+
+    /// 入参是原始 cwd：行为不变（解析步骤对库内已有 cwd 直通）。
+    #[test]
+    fn merge_cwd_accepts_raw_cwd_input_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/work/Trae-sync", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/work/trae-sync", "local", None, 11);
+        }
+        write_body(temp.path(), "D:/work/trae-sync", "a2", "{}");
+        let outcome = merge_cwd_projects(
+            temp.path(),
+            "D:/work/Trae-sync",
+            &["D:/work/trae-sync".to_string()],
+        )
+        .unwrap();
+        assert_eq!(outcome.moved_sessions, 1);
+        assert_eq!(outcome.canonical_cwd, "D:/work/Trae-sync");
+        assert_eq!(outcome.moved_body_files, 1);
+    }
+
+    /// 解析不到任何真实 cwd：明确报错，不得静默 Ok。
+    #[test]
+    fn merge_cwd_reports_unresolved_target() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/work/Trae-sync", "local", None, 10);
+        }
+        // 规范值解析不到（既非库内 cwd，转义名也对不上）。
+        assert_eq!(
+            merge_cwd_projects(temp.path(), "d-no-such-dir", &["d-work-Trae-sync".to_string()])
+                .unwrap_err(),
+            WorkBuddyLibraryError::MergeTargetUnresolved
+        );
+        // 规范值能解析、变体解析不到：同样明确报错（不半套执行）。
+        assert_eq!(
+            merge_cwd_projects(temp.path(), "D:/work/Trae-sync", &["d-no-such-dir".to_string()])
+                .unwrap_err(),
+            WorkBuddyLibraryError::MergeTargetUnresolved
+        );
+        assert_eq!(
+            WorkBuddyLibraryError::MergeTargetUnresolved.code(),
+            "workbuddy_merge_target_unresolved"
+        );
+    }
+
+    /// canonical 解析到多个不同真实 cwd（转义规则非单射）：明确报歧义，不得随手取一个。
+    #[test]
+    fn merge_cwd_reports_ambiguous_target() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            // 两个不同 cwd 转义同名（'-' 与 '_' 都转 '-'）。
+            insert_session(&conn, "a1", UID_A, "D:/a-b", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/a_b", "local", None, 11);
+            insert_session(&conn, "a3", UID_A, "D:/other", "local", None, 12);
+        }
+        assert_eq!(
+            merge_cwd_projects(temp.path(), "d-a-b", &["D:/other".to_string()]).unwrap_err(),
+            WorkBuddyLibraryError::MergeTargetAmbiguous
+        );
+        assert_eq!(
+            WorkBuddyLibraryError::MergeTargetAmbiguous.code(),
+            "workbuddy_merge_target_ambiguous"
+        );
     }
 
     #[test]

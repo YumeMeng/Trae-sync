@@ -678,6 +678,19 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     /workbuddy_pool_invalid/i,
     "WorkBuddy 账号池数据读取失败，请稍后重试。",
   ],
+  // ===== P0-1 WB cwd 归并目标解析（WB-AUDIT-B #7）：稳定码 =====
+  [
+    /workbuddy_merge_target_unresolved/i,
+    "没有找到对应的项目目录（目录可能已不在对话库中），请刷新后重新体检再归并。",
+  ],
+  [
+    /workbuddy_merge_target_ambiguous/i,
+    "该目录名对应多个项目目录，无法确定归并目标；请刷新后按项目重新体检再归并。",
+  ],
+  [
+    /wb_library_merge_invalid/i,
+    "归并目标已失效（目录可能已被移动或删除），请刷新后重新体检再归并。",
+  ],
   // ===== P17-T4c⑤ WorkBuddy 凭据自持：续期/账号池错误码 =====
   [
     /workbuddy_refresh_rejected/i,

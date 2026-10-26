@@ -105,5 +105,7 @@ export interface WorkBuddyMergeCwdDto {
   readonly moved_body_files: number;
   readonly missing_body_files: number;
   readonly conflict_body_files: number;
+  /** 后端解析后的真实规范 cwd（入参可能是转义目录名，回执用它做展示名）。 */
+  readonly canonical_cwd: string;
   readonly tail: WorkBuddyLibraryWriteTailDto;
 }

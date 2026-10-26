@@ -136,7 +136,7 @@ export function useMergeActions(input: MergeActionsInput): MergeActionsResult {
     mark({ cwd: true });
     try {
       const receipt = await mergeWorkBuddyCwdProjects(order.canonical, order.variants);
-      notify.success(fillLibraryText(LIBRARY_TEXTS.wbMergeReceipt, { moved: receipt.moved_sessions, cwd: order.canonical,
+      notify.success(fillLibraryText(LIBRARY_TEXTS.wbMergeReceipt, { moved: receipt.moved_sessions, cwd: receipt.canonical_cwd,
         bodies: receipt.moved_body_files, restarted: receipt.tail.restarted ? LIBRARY_TEXTS.wbRestarted : "" }));
       if (!(await reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
       await reloadCheckup(); // 归并改了正文目录位置：列表重读之后再跑体检（旧 WB171）

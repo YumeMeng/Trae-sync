@@ -70,6 +70,8 @@ pub struct WorkBuddyMergeCwdDto {
     pub moved_body_files: usize,
     pub missing_body_files: usize,
     pub conflict_body_files: Vec<String>,
+    /// 解析后的真实规范 cwd（P0-1：入参可能是转义目录名，回执只给真实路径）。
+    pub canonical_cwd: String,
     pub tail: WorkBuddyLibraryWriteTail,
 }
 
@@ -273,6 +275,7 @@ pub(crate) async fn merge_workbuddy_cwd_projects(
             moved_body_files: outcome.moved_body_files,
             missing_body_files: outcome.missing_body_files,
             conflict_body_files: outcome.conflict_body_files,
+            canonical_cwd: outcome.canonical_cwd,
             tail,
         })
     })
