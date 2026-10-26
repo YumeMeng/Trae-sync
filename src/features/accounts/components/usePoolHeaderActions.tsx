@@ -15,8 +15,8 @@ import { safeUiErrorMessage } from "../../../utils/safeUiError";
  * 不重读（旧实现结果常驻健康卡，合并页暂无该卡位，只走通知）。
  */
 
-/** 续期回执（旧 L324-342）：renewed=false 即凭据仍充裕、本次未轮换。 */
-export interface PoolRenewReceipt { readonly renewed: boolean; readonly access_expires_at_unix_seconds: number }
+/** 续期回执（旧 L324-342）：renewed=false = 凭据仍充裕未轮换；P1-2 附当前登录账号展示名（可选，旧形态缺省）。 */
+export interface PoolRenewReceipt { readonly renewed: boolean; readonly access_expires_at_unix_seconds: number; readonly display_name?: string }
 /** 深度健康回执（旧 L172-191）：live_status 决定成功 / 异常 / 中性三档。 */
 export interface PoolHealthReceipt { readonly live_status: string }
 /** 捕获回执（旧 L198-213）：成功只取昵称做回执文案。 */

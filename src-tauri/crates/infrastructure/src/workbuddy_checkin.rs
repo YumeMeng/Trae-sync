@@ -37,7 +37,7 @@ use serde::Deserialize;
 use crate::workbuddy_credential::{
     decrypt_session_tokens, WorkBuddySessionSnapshot,
 };
-use crate::workbuddy_login_credential::{WorkBuddyLoginRecord, WorkBuddyLoginStore};
+use crate::workbuddy_login_credential::{WorkBuddyLoginRecord, WorkBuddyLoginStore, WorkBuddyLoginSummary};
 use crate::workbuddy_refresh_guard;
 
 /// 签到凭据上下文（明文 token 只在内存流转，调用方禁止落盘/写日志）。
@@ -496,6 +496,9 @@ pub enum WorkBuddyPoolError {
     ResponseInvalid,
     /// 容器读写失败。
     StoreIo,
+    /// P1-2：当前登录账号不在池中（未登录 / 池内无该号 / 池为空）。
+    /// **不得回退池首账号**——用户点「刷新登录凭据」指的是当前登录的这个号。
+    CurrentAccountNotInPool,
 }
 
 impl WorkBuddyPoolError {
@@ -508,6 +511,7 @@ impl WorkBuddyPoolError {
             Self::RequestFailed => "workbuddy_refresh_request_failed",
             Self::ResponseInvalid => "workbuddy_refresh_response_invalid",
             Self::StoreIo => "workbuddy_pool_store_io",
+            Self::CurrentAccountNotInPool => "workbuddy_current_account_not_in_pool",
         }
     }
 }
@@ -871,6 +875,64 @@ pub fn renew_pool_credentials(
     renew_pool_record(&pool_http(), &store, now_unix)
 }
 
+// ===== P1-2 当前登录账号续期（「刷新登录凭据」= 刷当前登录的这个号）=====
+
+/// 当前登录账号在池中的定位（P1-2；纯函数，单测口径）。
+///
+/// 语义：用户点「刷新登录凭据」指的是**当前登录的这个号**——按 .info 快照
+/// uid 在池中按 account_id（同 profile_id 惯例 wb-{uid}）匹配，**绝不回退
+/// 池首账号**（多号池下池首与当前登录账号可能不同，回退会刷错号）。
+pub fn locate_current_account(
+    summaries: &[WorkBuddyLoginSummary],
+    current_uid: &str,
+) -> Option<WorkBuddyLoginSummary> {
+    if current_uid.is_empty() {
+        return None;
+    }
+    let profile_id = WorkBuddyLoginRecord::profile_id_for(current_uid);
+    summaries
+        .iter()
+        .find(|summary| summary.account_id == current_uid || summary.profile_id == profile_id)
+        .cloned()
+}
+
+/// P1-2 当前登录账号续期内核（注入式，单测口径：计数传输层证据来源）。
+///
+/// 编排 = 按当前 uid 定位池 profile → 只对该 profile 走 [`renew_record_with`]
+/// （阈值判定 / 熔断 / 单飞 / 原子写回语义与整池入口完全一致）→ 回执携带
+/// **目标账号标识**（account_id + 捕获昵称）与最新有效期。
+///
+/// 定位不到（当前未登录 / 池内无该号 / 池为空）→
+/// [`WorkBuddyPoolError::CurrentAccountNotInPool`]，**零 HTTP**。
+pub fn renew_current_account_with(
+    transport: &dyn WorkBuddyRefreshTransport,
+    store: &WorkBuddyLoginStore,
+    current_uid: &str,
+    now_unix: u64,
+) -> Result<(WorkBuddyLoginSummary, WorkBuddyRenewalOutcome), WorkBuddyPoolError> {
+    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summary = locate_current_account(&summaries, current_uid)
+        .ok_or(WorkBuddyPoolError::CurrentAccountNotInPool)?;
+    let mut record = store
+        .load(&summary.profile_id, &summary.account_id)
+        .map_err(|_| WorkBuddyPoolError::RecordMissing)?;
+    let outcome = renew_record_with(transport, store, &mut record, now_unix, false)?;
+    // 回执用最新代次摘要（Renewed 后有效期已变；Skipped 时为容器现值）。
+    Ok((record.summary(), outcome))
+}
+
+/// P1-2 生产便捷入口（组合根用；自建 HTTP 客户端，组合根零 HTTP 依赖）。
+/// 只续期当前登录账号；目标不在池中 → CurrentAccountNotInPool（零 HTTP）。
+pub fn renew_current_account(
+    login_root: &Path,
+    current_uid: &str,
+    now_unix: u64,
+) -> Result<(WorkBuddyLoginSummary, WorkBuddyRenewalOutcome), WorkBuddyPoolError> {
+    let store = WorkBuddyLoginStore::new(login_root.to_path_buf());
+    let http = pool_http();
+    let transport = ReqwestRefreshTransport::new(&http);
+    renew_current_account_with(&transport, &store, current_uid, now_unix)
+}
 /// P19.1：按指定账号强制刷新便捷入口（401 兜底重试链 / 续期验证探针用；
 /// 自建 HTTP 客户端）。轮换副作用不变：新对原子写回，旧对即作废。
 pub fn force_renew_pool_profile(
@@ -1782,5 +1844,181 @@ mod tests {
         assert!(!refresh_failure_is_auth_invalid(500, "server error"));
         assert!(!refresh_failure_is_auth_invalid(429, r#"{"code":10001}"#));
         assert!(!refresh_failure_is_auth_invalid(200, REFRESH_BODY));
+    }
+
+    // ===== P1-2「刷新登录凭据 = 只刷当前登录账号」单测证据 =====
+
+    /// 多号池夹具：按给定 uid 顺序落 3 条记录，access 均已过期（触发续期），
+    /// 每条 refreshToken 唯一（指纹可区分是哪个号被刷）。
+    fn multi_account_pool(login_root: &Path, uids: &[&str]) -> WorkBuddyLoginStore {
+        std::fs::create_dir_all(login_root).unwrap();
+        let store = WorkBuddyLoginStore::new(login_root.to_path_buf());
+        for (index, uid) in uids.iter().enumerate() {
+            store
+                .save(&WorkBuddyLoginRecord {
+                    profile_id: format!("wb-{uid}"),
+                    account_id: (*uid).to_string(),
+                    screen_name: format!("账号{}", index + 1),
+                    masked_mobile: String::new(),
+                    access_token: format!("access-of-{uid}"),
+                    refresh_token: format!("refresh-of-{uid}"),
+                    // 已过期（access_expires_in = 0）→ 不跳过，必然发起续期。
+                    access_token_expires_at_unix_seconds: 1_800_000_000,
+                    refresh_token_expires_at_unix_seconds: 1_810_000_000,
+                    domain: "www.workbuddy.cn".to_string(),
+                    session_state: "s".to_string(),
+                    device_id: "dev".to_string(),
+                    minted_at_unix_seconds: 1,
+                    last_updated_at_unix_seconds: 1,
+                })
+                .unwrap();
+        }
+        store
+    }
+
+    /// 计数传输层：记录每次真刷新用到的 refreshToken（指纹 = 哪个账号被刷）。
+    struct FingerprintTransport {
+        calls: std::sync::atomic::AtomicUsize,
+        fingerprints: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FingerprintTransport {
+        fn new() -> Self {
+            Self {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                fingerprints: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn fingerprints(&self) -> Vec<String> {
+            self.fingerprints
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+        }
+    }
+
+    impl WorkBuddyRefreshTransport for FingerprintTransport {
+        fn refresh(
+            &self,
+            domain: &str,
+            refresh_token: &str,
+        ) -> Result<WorkBuddyRefreshGrant, WorkBuddyPoolError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.fingerprints
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(refresh_token.to_string());
+            Ok(WorkBuddyRefreshGrant {
+                access_token: "new-access".to_string(),
+                refresh_token: format!("new-{refresh_token}"),
+                access_expires_at_unix_seconds: 1_900_000_000,
+                refresh_expires_at_unix_seconds: 1_910_000_000,
+                session_state: Some("s2".to_string()),
+                domain: domain.to_string(),
+            })
+        }
+    }
+
+    /// 池内 3 个号、当前登录是第 2 个 → **只刷新第 2 个**：
+    /// 传输层只调用 1 次，且指纹属于第 2 个（其余两号容器原样未动）。
+    #[test]
+    fn current_account_renewal_only_hits_the_second_account_in_pool() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let temp = tempfile::tempdir().unwrap();
+        // 池序按 profile_id 排序：uid-1 / uid-2 / uid-3 → 池首是 uid-1。
+        let store = multi_account_pool(temp.path(), &["uid-1", "uid-2", "uid-3"]);
+        let transport = FingerprintTransport::new();
+
+        let (summary, outcome) =
+            renew_current_account_with(&transport, &store, "uid-2", 1_800_000_000)
+                .expect("当前登录账号在池内，续期应成功");
+
+        // 证据 ①：传输层只调用 1 次（不是整池三次）。
+        assert_eq!(transport.calls(), 1, "只刷当前账号：底层 HTTP 恰好一次");
+        // 证据 ②：指纹属于第 2 个账号（不是池首 uid-1）。
+        assert_eq!(
+            transport.fingerprints(),
+            vec!["refresh-of-uid-2".to_string()],
+            "刷新的指纹必须是第 2 个账号的，绝不能是池首"
+        );
+        // 证据 ③：回执带目标账号标识（前端据此显示刷的是哪个号）。
+        assert_eq!(summary.account_id, "uid-2");
+        assert_eq!(summary.profile_id, "wb-uid-2");
+        assert_eq!(summary.screen_name, "账号2");
+        assert!(matches!(
+            outcome,
+            WorkBuddyRenewalOutcome::Renewed {
+                access_expires_at_unix_seconds: 1_900_000_000,
+                ..
+            }
+        ));
+        // 证据 ④：只有第 2 个号的容器被换新；第 1、3 个号原样未动。
+        let first = store.load("wb-uid-1", "uid-1").unwrap();
+        let second = store.load("wb-uid-2", "uid-2").unwrap();
+        let third = store.load("wb-uid-3", "uid-3").unwrap();
+        assert_eq!(first.refresh_token, "refresh-of-uid-1", "池首未被动过");
+        assert_eq!(second.refresh_token, "new-refresh-of-uid-2", "第 2 个已换新");
+        assert_eq!(third.refresh_token, "refresh-of-uid-3", "第 3 个未被动过");
+        assert_eq!(first.access_token, "access-of-uid-1");
+        assert_eq!(third.access_token, "access-of-uid-3");
+    }
+
+    /// 当前登录账号不在池内（池里有 3 个别的号）→ 明确错误码 + **零 HTTP**，
+    /// 且池内任何记录都不得被刷新（禁止回退池首）。
+    #[test]
+    fn current_account_absent_from_pool_reports_code_with_zero_http() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let temp = tempfile::tempdir().unwrap();
+        let store = multi_account_pool(temp.path(), &["uid-1", "uid-2", "uid-3"]);
+        let transport = FingerprintTransport::new();
+
+        let error = renew_current_account_with(&transport, &store, "uid-absent", 1_800_000_000)
+            .expect_err("当前登录账号不在池内必须报错，不得回退池首");
+        assert_eq!(error, WorkBuddyPoolError::CurrentAccountNotInPool);
+        assert_eq!(error.code(), "workbuddy_current_account_not_in_pool");
+        // 零 HTTP：一次真刷新都没发。
+        assert_eq!(transport.calls(), 0, "定位失败不得发起任何 HTTP");
+        assert!(transport.fingerprints().is_empty());
+        // 池内三号全部原样（池首没被当成兜底刷掉）。
+        for uid in ["uid-1", "uid-2", "uid-3"] {
+            let record = store.load(&format!("wb-{uid}"), uid).unwrap();
+            assert_eq!(record.refresh_token, format!("refresh-of-{uid}"), "{uid} 未被刷新");
+        }
+    }
+
+    /// 空 uid（未登录 / 快照无账号）同样走明确错误码，零 HTTP。
+    #[test]
+    fn empty_current_uid_reports_not_in_pool_with_zero_http() {
+        let _serial = crate::workbuddy_refresh_guard::test_lock();
+        crate::workbuddy_refresh_guard::reset_for_tests();
+        let temp = tempfile::tempdir().unwrap();
+        let store = multi_account_pool(temp.path(), &["uid-1"]);
+        let transport = FingerprintTransport::new();
+        assert_eq!(
+            renew_current_account_with(&transport, &store, "", 1_800_000_000).unwrap_err(),
+            WorkBuddyPoolError::CurrentAccountNotInPool
+        );
+        assert_eq!(transport.calls(), 0);
+    }
+
+    /// 定位纯函数：按 account_id 命中（profile_id 惯例亦命中）；未命中 None。
+    #[test]
+    fn locate_current_account_matches_by_account_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = multi_account_pool(temp.path(), &["uid-1", "uid-2", "uid-3"]);
+        let summaries = store.list().unwrap();
+        assert_eq!(
+            locate_current_account(&summaries, "uid-2").map(|summary| summary.account_id),
+            Some("uid-2".to_string())
+        );
+        assert!(locate_current_account(&summaries, "uid-9").is_none());
+        assert!(locate_current_account(&summaries, "").is_none());
     }
 }

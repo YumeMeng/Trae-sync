@@ -5,7 +5,7 @@ import {
 import type { WorkBuddyDeepHealthDto } from "../../types/product";
 import { safeUiErrorMessage } from "../../utils/safeUiError";
 import { ACCOUNT_TEXTS } from "./config";
-import type { PagePoolActions } from "./components/usePoolHeaderActions";
+import type { PagePoolActions, PoolRenewReceipt } from "./components/usePoolHeaderActions";
 
 /**
  * 池级页头动作的命令装配（P4c-9b-1 / K-04）：WB 页头的「刷新登录凭据 / 健康检测 /
@@ -22,6 +22,13 @@ const untilText = (unixSeconds: number): string => (unixSeconds
   ? new Date(unixSeconds * 1000).toLocaleString(undefined, {
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
   : "未知");
+
+/**
+ * 续期回执 → 目标账号展示名（P1-2）：后端只刷当前登录账号并回带其展示名；
+ * 旧回执形态缺该字段时按「当前登录的账号」兜底（不猜具体是谁）。
+ */
+const renewTargetLabel = (receipt: PoolRenewReceipt): string =>
+  receipt.display_name?.trim() ? receipt.display_name : "当前登录的账号";
 
 /** 深度健康实时面 → 展示文案（旧 L64-76 liveHealthLabel 逐字）。 */
 function liveHealthLabel(liveStatus: WorkBuddyDeepHealthDto["live_status"]): string {
@@ -54,14 +61,16 @@ function loginErrorText(reason: unknown): string {
 /** WB 池级动作登记（动作 id 与 testid 逐字沿用旧实现）。 */
 const workbuddyPoolActions: PagePoolActions = {
   // 旧 L324-342：renewed=false 即凭据仍充裕、本次未轮换（保护客户端副本），走中性提示。
+  // P1-2：刷的是**当前登录账号**（不是池首），提示必须点名是哪个号。
   renew: {
     actionId: "workbuddy-renew-credentials",
     run: () => refreshWorkBuddyAccount(),
     copy: (receipt) => {
       const until = untilText(receipt.access_expires_at_unix_seconds);
+      const who = renewTargetLabel(receipt);
       return receipt.renewed
-        ? { tone: "success", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}登录凭据已更新，有效期至 ${until}` }
-        : { tone: "info", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}登录凭据仍充裕（有效期至 ${until}），本次未刷新` };
+        ? { tone: "success", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}账号「${who}」的登录凭据已更新，有效期至 ${until}` }
+        : { tone: "info", text: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}账号「${who}」的登录凭据仍充裕（有效期至 ${until}），本次未刷新` };
     },
     failure: { prefix: `${ACCOUNT_TEXTS.notifyPrefixWorkbuddy}刷新登录凭据失败——`, fallback: "凭据续期未完成，请稍后重试。" },
   },

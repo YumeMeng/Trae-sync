@@ -189,6 +189,10 @@ export interface WorkBuddyRefreshStatusDto {
   readonly renewed: boolean;
   readonly access_expires_at_unix_seconds: number;
   readonly refresh_expires_at_unix_seconds: number;
+  /** P1-2：被刷新的账号 uid（容器标识；提示文案不用它，用 display_name）。 */
+  readonly account_id: string;
+  /** P1-2：被刷新的账号展示名（前端提示据此显示刷的是哪个号）。 */
+  readonly display_name: string;
 }
 
 /** WorkBuddy 账号池脱敏清单行（不含令牌；profile_id 惯例 wb-{uid}）。 */

@@ -62,29 +62,46 @@ beforeEach(() => {
 
 describe("WB 页头池级四动作（P4c-9b-1 / K-04）", () => {
   // 刷新登录凭据（旧 L324-342）：无弹层；renewed=true 成功回执带有效期；成功后重读缓存。
-  it("刷新登录凭据：命令发出、成功回执带有效期、刷新账号池", async () => {
+  // P1-2：后端只刷**当前登录账号**，回执带该账号展示名——提示必须点名刷的是哪个号。
+  it("刷新登录凭据：命令发出、成功回执带有效期与账号名、刷新账号池", async () => {
     installBaseRoutes();
-    mockRoute("refresh_workbuddy_account", () => ({ renewed: true, access_expires_at_unix_seconds: NOW + 9 * DAY, refresh_expires_at_unix_seconds: NOW + 90 * DAY }));
+    mockRoute("refresh_workbuddy_account", () => ({ renewed: true, access_expires_at_unix_seconds: NOW + 9 * DAY, refresh_expires_at_unix_seconds: NOW + 90 * DAY, account_id: "acct-wb1", display_name: "WB 账号甲" }));
     render(<AccountsPage active={true} productId="workbuddy" />);
     const listBefore = callsOf("list_workbuddy_accounts");
 
     fireEvent.click(await screen.findByTestId("workbuddy-renew-credentials"));
     await waitFor(() => expect(notify.success).toHaveBeenCalled());
     expect(callsOf("refresh_workbuddy_account")).toBe(1);
-    expect(vi.mocked(notify.success).mock.calls[0][0]).toContain("登录凭据已更新，有效期至");
+    const text = vi.mocked(notify.success).mock.calls[0][0];
+    expect(text).toContain("WB 账号甲");
+    expect(text).toContain("登录凭据已更新，有效期至");
     // 刷新时机：成功后重读本机缓存（旧 refresh(false) 同法）。
     await waitFor(() => expect(callsOf("list_workbuddy_accounts")).toBeGreaterThan(listBefore));
   });
 
   // renewed=false = 凭据仍充裕、本次未轮换：旧实现走中性提示，不能谎报成成功。
-  it("刷新登录凭据：仍充裕时走中性提示（不谎报成功）", async () => {
+  it("刷新登录凭据：仍充裕时走中性提示（不谎报成功、仍点名账号）", async () => {
     installBaseRoutes();
-    mockRoute("refresh_workbuddy_account", () => ({ renewed: false, access_expires_at_unix_seconds: NOW + 30 * DAY, refresh_expires_at_unix_seconds: NOW + 90 * DAY }));
+    mockRoute("refresh_workbuddy_account", () => ({ renewed: false, access_expires_at_unix_seconds: NOW + 30 * DAY, refresh_expires_at_unix_seconds: NOW + 90 * DAY, account_id: "acct-wb1", display_name: "WB 账号甲" }));
     render(<AccountsPage active={true} productId="workbuddy" />);
 
     fireEvent.click(await screen.findByTestId("workbuddy-renew-credentials"));
     await waitFor(() => expect(notify.info).toHaveBeenCalled());
-    expect(vi.mocked(notify.info).mock.calls[0][0]).toContain("登录凭据仍充裕");
+    const text = vi.mocked(notify.info).mock.calls[0][0];
+    expect(text).toContain("WB 账号甲");
+    expect(text).toContain("登录凭据仍充裕");
+    expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  // P1-2：当前登录账号不在池中 → 明确错误码人话，且不谎报成功。
+  it("刷新登录凭据：当前号不在池中时给出明确提示", async () => {
+    installBaseRoutes();
+    mockRoute("refresh_workbuddy_account", () => { throw "workbuddy_current_account_not_in_pool"; });
+    render(<AccountsPage active={true} productId="workbuddy" />);
+
+    fireEvent.click(await screen.findByTestId("workbuddy-renew-credentials"));
+    await waitFor(() => expect(notify.error).toHaveBeenCalled());
+    expect(vi.mocked(notify.error).mock.calls[0][0]).toContain("当前登录的 WorkBuddy 账号还不在账号池里");
     expect(notify.success).not.toHaveBeenCalled();
   });
 

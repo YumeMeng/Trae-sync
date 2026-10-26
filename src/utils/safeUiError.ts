@@ -710,6 +710,11 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     /workbuddy_pool_empty|workbuddy_pool_record_missing/i,
     "账号池中还没有可用的 WorkBuddy 账号，请先保存当前登录账号。",
   ],
+  // ===== P1-2「刷新登录凭据 = 刷当前登录账号」：当前号不在池中 =====
+  [
+    /workbuddy_current_account_not_in_pool/i,
+    "当前登录的 WorkBuddy 账号还不在账号池里，请先在 WorkBuddy 客户端登录该账号，再用「保存当前登录账号」加入账号池后重试。",
+  ],
   [
     /workbuddy_refresh_request_failed|workbuddy_refresh_response_invalid|workbuddy_refresh_join_failed|workbuddy_pool_store_io/i,
     "凭据续期未完成，请稍后重试。",

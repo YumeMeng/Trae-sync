@@ -761,10 +761,13 @@ export async function installMockBridge(
         // ---- 写命令（本批 spec 不触发，保留桩以镜像命令契约）----
         if (cmd === "capture_workbuddy_account") return WB_ACCOUNTS[0];
         if (cmd === "refresh_workbuddy_account") {
+          // P1-2：只刷当前登录账号，回执带目标账号标识。
           return {
             renewed: false,
             access_expires_at_unix_seconds: NOW_LOCAL + 10 * DAY,
             refresh_expires_at_unix_seconds: NOW_LOCAL + 100 * DAY,
+            account_id: WB_ACCOUNTS[0].account_id,
+            display_name: WB_ACCOUNTS[0].screen_name,
           };
         }
         if (cmd === "set_workbuddy_account_display_name") return WB_ACCOUNTS[0];

@@ -956,6 +956,11 @@ fn map_pool_error(error: &WorkBuddyPoolError) -> String {
             "workbuddy_checkin_request_failed".to_string()
         }
         WorkBuddyPoolError::StoreIo => "workbuddy_pool_invalid".to_string(),
+        // P1-2：自动签到按 profile 逐号执行，不存在「当前登录账号」语义——
+        // 该变体只由「刷新登录凭据」命令产生，此处按账号缺失同口径兜底。
+        WorkBuddyPoolError::CurrentAccountNotInPool => {
+            "workbuddy_auto_checkin_account_missing".to_string()
+        }
     }
 }
 

@@ -27,7 +27,7 @@ use traesync_infrastructure::storage_roots::{
 use traesync_infrastructure::workbuddy_capture::capture_workbuddy_login_from_machine;
 use traesync_infrastructure::workbuddy_checkin::{
     open_session_from_machine, open_session_from_pool, open_session_from_pool_forced,
-    renew_pool_credentials, verify_capture_renewal, WorkBuddyCheckinOutcome,
+    renew_current_account, verify_capture_renewal, WorkBuddyCheckinOutcome,
     WorkBuddyCheckinSession, WorkBuddyPoolError, WorkBuddyRenewalOutcome,
 };
 use traesync_infrastructure::workbuddy_credential::{
@@ -83,12 +83,18 @@ pub struct WorkBuddyCheckinStatusDto {
 }
 
 /// 凭据续期回执（P17-T4c⑤；用户可感知语义与 Trae 刷新对齐）。
+/// P1-2：回执携带**目标账号标识**——刷的是「当前登录的这个号」，
+/// 前端提示据此显示刷的是哪个账号（多号池下不再暗示池首）。
 #[derive(Debug, Serialize)]
 pub struct WorkBuddyRefreshStatusDto {
     /// 是否发生了实际刷新（false = access 仍充裕，未轮换）。
     pub renewed: bool,
     pub access_expires_at_unix_seconds: u64,
     pub refresh_expires_at_unix_seconds: u64,
+    /// 被刷新的账号 uid（池 account_id；容器标识，不直接进 UI 主视野）。
+    pub account_id: String,
+    /// 被刷新的账号展示名（备注名 > 捕获昵称 > 兜底；前端提示用这个）。
+    pub display_name: String,
 }
 
 /// 签到领取回执。
@@ -534,6 +540,11 @@ fn open_checkin_session_any(
 /// WorkBuddy 凭据手动续期（对齐 Trae「刷新登录凭据」入口语义）：
 /// access 充裕时跳过（不轮换——refreshToken 一次性，最低轮换频率纪律），
 /// 临近过期/已过期用池内 refreshToken 刷新并原子写回新对。
+///
+/// **P1-2 作用对象 = 当前登录账号**（审计 WB-AUDIT-A 附注 a）：解析 .info
+/// 快照 uid → 在池中按 account_id 定位该 profile → **只对该 profile 续期**。
+/// 定位不到（当前未登录 / 池内无该号）→ `workbuddy_current_account_not_in_pool`，
+/// **不回退池首账号**（多号池下池首 ≠ 当前登录账号，回退等于刷错号）。
 #[tauri::command]
 pub(crate) async fn refresh_workbuddy_account(
     state: State<'_, AppState>,
@@ -542,35 +553,79 @@ pub(crate) async fn refresh_workbuddy_account(
     let login_root = workbuddy_login_root(&state)?;
     run_blocking("workbuddy_refresh_join_failed", move || {
         let now = unix_ms_now() / 1000;
-        let outcome = renew_pool_credentials(&login_root, now)
+        // 当前登录账号 uid：.info 快照明文元数据（未登录/文件缺失 → 明确报因，
+        // 不猜、不回退池首）。
+        let snapshot = load_session_snapshot(DEFAULT_AUTH_ID)
             .map_err(|error| error.code().to_string())?;
-        match outcome {
-            WorkBuddyRenewalOutcome::Skipped { .. } => {
-                // 跳过时回读容器现值，给前端完整的有效期展示。
-                use traesync_infrastructure::workbuddy_login_credential::WorkBuddyLoginStore;
-                let store = WorkBuddyLoginStore::new(login_root);
-                let summaries = store.list().map_err(|_| "workbuddy_pool_invalid".to_string())?;
-                let summary = summaries.first().ok_or("workbuddy_pool_empty".to_string())?;
-                let record = store
-                    .load(&summary.profile_id, &summary.account_id)
-                    .map_err(|_| "workbuddy_pool_record_missing".to_string())?;
-                Ok(WorkBuddyRefreshStatusDto {
-                    renewed: false,
-                    access_expires_at_unix_seconds: record.access_token_expires_at_unix_seconds,
-                    refresh_expires_at_unix_seconds: record.refresh_token_expires_at_unix_seconds,
-                })
-            }
-            WorkBuddyRenewalOutcome::Renewed {
-                access_expires_at_unix_seconds,
-                refresh_expires_at_unix_seconds,
-            } => Ok(WorkBuddyRefreshStatusDto {
-                renewed: true,
-                access_expires_at_unix_seconds,
-                refresh_expires_at_unix_seconds,
-            }),
-        }
+        refresh_current_account_inner(&login_root, &snapshot.uid, now, |root, uid, now| {
+            renew_current_account(root, uid, now)
+        })
     })
     .await
+}
+
+/// 续期命令内核（注入式：生产注入 `renew_current_account`，单测注入计数闭包
+/// ——「只刷当前号、只调一次传输层」的证据来源）。
+///
+/// 编排 = 解析当前 uid（调用方已做）→ 单账号续期 → 组装带目标账号标识的
+/// 回执（展示名：档案备注名 > 池捕获昵称 > 兜底标签）。
+fn refresh_current_account_inner<F>(
+    login_root: &Path,
+    current_uid: &str,
+    now_unix: u64,
+    renew: F,
+) -> Result<WorkBuddyRefreshStatusDto, String>
+where
+    F: Fn(
+        &Path,
+        &str,
+        u64,
+    ) -> Result<
+        (
+            traesync_infrastructure::workbuddy_login_credential::WorkBuddyLoginSummary,
+            WorkBuddyRenewalOutcome,
+        ),
+        WorkBuddyPoolError,
+    >,
+{
+    let (summary, outcome) =
+        renew(login_root, current_uid, now_unix).map_err(|error| error.code().to_string())?;
+    // 目标账号展示名：档案备注名 > 池捕获昵称 > 兜底自然语言标签
+    // （与 workbuddy_account_label 同优先级；此处摘要已在手，不重复扫池）。
+    let remark = traesync_infrastructure::workbuddy_account_profile::WorkBuddyAccountProfileStore::new(
+        login_root,
+    )
+    .get(&summary.account_id)
+    .ok()
+    .map(|profile| profile.display_name)
+    .filter(|name| !name.trim().is_empty());
+    let display_name = remark
+        .or_else(|| Some(summary.screen_name.clone()).filter(|name| !name.trim().is_empty()))
+        .unwrap_or_else(|| "当前登录的账号".to_string());
+    let (renewed, access_expires_at_unix_seconds, refresh_expires_at_unix_seconds) = match outcome {
+        WorkBuddyRenewalOutcome::Renewed {
+            access_expires_at_unix_seconds,
+            refresh_expires_at_unix_seconds,
+        } => (
+            true,
+            access_expires_at_unix_seconds,
+            refresh_expires_at_unix_seconds,
+        ),
+        // 跳过（access 仍充裕）：回读该账号容器现值给前端完整有效期展示
+        // （回执来自刚读到的摘要，已是该账号本身——不回读池首）。
+        WorkBuddyRenewalOutcome::Skipped { .. } => (
+            false,
+            summary.access_token_expires_at_unix_seconds,
+            summary.refresh_token_expires_at_unix_seconds,
+        ),
+    };
+    Ok(WorkBuddyRefreshStatusDto {
+        renewed,
+        access_expires_at_unix_seconds,
+        refresh_expires_at_unix_seconds,
+        account_id: summary.account_id,
+        display_name,
+    })
 }
 
 /// WorkBuddy 账号捕获铸造（**单次确认入口**：UI 弹窗确认后调用）。
@@ -1294,6 +1349,213 @@ impl WorkBuddyLoginRecordProfileId {
 
 /// 签到凭据组装与 HTTP 客户端已下沉 infrastructure 层
 /// （workbuddy_checkin::open_session_from_machine——组合根零 HTTP 依赖）。
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use traesync_infrastructure::workbuddy_checkin::{
+        renew_current_account_with, WorkBuddyRefreshGrant, WorkBuddyRefreshTransport,
+    };
+    use traesync_infrastructure::workbuddy_login_credential::WorkBuddyLoginRecord;
+
+    /// 计数/指纹假传输层：记录真刷新次数与每次用到的 refreshToken。
+    struct CountingTransport {
+        calls: AtomicUsize,
+        fingerprints: Mutex<Vec<String>>,
+    }
+
+    impl CountingTransport {
+        fn new() -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                fingerprints: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+
+        fn fingerprints(&self) -> Vec<String> {
+            self.fingerprints
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+        }
+    }
+
+    impl WorkBuddyRefreshTransport for CountingTransport {
+        fn refresh(
+            &self,
+            domain: &str,
+            refresh_token: &str,
+        ) -> Result<WorkBuddyRefreshGrant, WorkBuddyPoolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.fingerprints
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(refresh_token.to_string());
+            Ok(WorkBuddyRefreshGrant {
+                access_token: "new-access".to_string(),
+                refresh_token: format!("new-{refresh_token}"),
+                access_expires_at_unix_seconds: 1_900_000_000,
+                refresh_expires_at_unix_seconds: 1_910_000_000,
+                session_state: Some("s2".to_string()),
+                domain: domain.to_string(),
+            })
+        }
+    }
+
+    /// 多号池夹具：3 条记录，access 均已过期（必然触发续期），refreshToken 唯一。
+    fn seed_pool(root: &Path, uids: &[&str]) {
+        let store = WorkBuddyLoginStore::new(root.to_path_buf());
+        for (index, uid) in uids.iter().enumerate() {
+            store
+                .save(&WorkBuddyLoginRecord {
+                    profile_id: format!("wb-{uid}"),
+                    account_id: (*uid).to_string(),
+                    screen_name: format!("账号{}", index + 1),
+                    masked_mobile: String::new(),
+                    access_token: format!("access-of-{uid}"),
+                    refresh_token: format!("refresh-of-{uid}"),
+                    access_token_expires_at_unix_seconds: 1_800_000_000,
+                    refresh_token_expires_at_unix_seconds: 1_810_000_000,
+                    domain: "www.workbuddy.cn".to_string(),
+                    session_state: "s".to_string(),
+                    device_id: "dev".to_string(),
+                    minted_at_unix_seconds: 1,
+                    last_updated_at_unix_seconds: 1,
+                })
+                .unwrap();
+        }
+    }
+
+    /// 池内 3 个号、当前登录是第 2 个 → 只刷新第 2 个（命令层回执 + 传输层证据）。
+    /// 注：infra 的守卫状态是进程级 static，其 test_lock/reset_for_tests 为
+    /// infra crate 内部 cfg(test)，跨 crate 不可用；本组用例只用独立 tempdir +
+    /// 固定 uid 且不制造任何拒绝（熔断），故无跨用例串扰面。
+    #[test]
+    fn refresh_command_renews_only_the_current_account_not_pool_head() {
+        let temp = tempfile::tempdir().unwrap();
+        // 池序：uid-1 / uid-2 / uid-3 → 池首是 uid-1，当前登录是 uid-2。
+        seed_pool(temp.path(), &["uid-1", "uid-2", "uid-3"]);
+        let transport = CountingTransport::new();
+
+        let receipt = refresh_current_account_inner(
+            temp.path(),
+            "uid-2",
+            1_800_000_000,
+            |root, uid, now| {
+                let store = WorkBuddyLoginStore::new(root.to_path_buf());
+                renew_current_account_with(&transport, &store, uid, now)
+            },
+        )
+        .expect("当前登录账号在池内，续期应成功");
+
+        // 证据 ①：传输层只调用 1 次（整池入口会是多次）。
+        assert_eq!(transport.calls(), 1, "只刷当前账号：传输层恰好一次");
+        // 证据 ②：指纹属于第 2 个账号，不是池首。
+        assert_eq!(transport.fingerprints(), vec!["refresh-of-uid-2".to_string()]);
+        // 证据 ③：回执带目标账号标识（前端提示据此显示刷的是哪个号）。
+        assert_eq!(receipt.account_id, "uid-2");
+        assert_eq!(receipt.display_name, "账号2");
+        assert!(receipt.renewed);
+        assert_eq!(receipt.access_expires_at_unix_seconds, 1_900_000_000);
+        assert_eq!(receipt.refresh_expires_at_unix_seconds, 1_910_000_000);
+        // 证据 ④：池首与第 3 个号容器原样未动。
+        let store = WorkBuddyLoginStore::new(temp.path().to_path_buf());
+        assert_eq!(
+            store.load("wb-uid-1", "uid-1").unwrap().refresh_token,
+            "refresh-of-uid-1",
+            "池首不得被刷"
+        );
+        assert_eq!(
+            store.load("wb-uid-3", "uid-3").unwrap().refresh_token,
+            "refresh-of-uid-3"
+        );
+        assert_eq!(
+            store.load("wb-uid-2", "uid-2").unwrap().refresh_token,
+            "new-refresh-of-uid-2"
+        );
+    }
+
+    /// 当前登录账号不在池内 → 明确错误码 + 零 HTTP（不回退池首）。
+    #[test]
+    fn refresh_command_reports_not_in_pool_with_zero_http() {
+        let temp = tempfile::tempdir().unwrap();
+        seed_pool(temp.path(), &["uid-1", "uid-2", "uid-3"]);
+        let transport = CountingTransport::new();
+
+        let error = refresh_current_account_inner(
+            temp.path(),
+            "uid-not-in-pool",
+            1_800_000_000,
+            |root, uid, now| {
+                let store = WorkBuddyLoginStore::new(root.to_path_buf());
+                renew_current_account_with(&transport, &store, uid, now)
+            },
+        )
+        .expect_err("当前登录账号不在池内必须报错");
+
+        assert_eq!(error, "workbuddy_current_account_not_in_pool");
+        assert_eq!(transport.calls(), 0, "定位失败零 HTTP");
+        assert!(transport.fingerprints().is_empty());
+        // 池首未被当成兜底刷掉。
+        let store = WorkBuddyLoginStore::new(temp.path().to_path_buf());
+        assert_eq!(
+            store.load("wb-uid-1", "uid-1").unwrap().refresh_token,
+            "refresh-of-uid-1"
+        );
+    }
+
+    /// access 充裕时跳过：回执 renewed=false + 该账号自身有效期（非池首）。
+    #[test]
+    fn refresh_command_skip_receipt_reports_target_account_expiry() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkBuddyLoginStore::new(temp.path().to_path_buf());
+        // 池首已过期、第 2 个号仍充裕 → 跳过后回执必须报第 2 个号的有效期。
+        for (uid, access_expires) in [("uid-1", 1_800_000_000u64), ("uid-2", 1_900_000_000u64)] {
+            store
+                .save(&WorkBuddyLoginRecord {
+                    profile_id: format!("wb-{uid}"),
+                    account_id: uid.to_string(),
+                    screen_name: format!("{uid}-name"),
+                    masked_mobile: String::new(),
+                    access_token: format!("access-of-{uid}"),
+                    refresh_token: format!("refresh-of-{uid}"),
+                    access_token_expires_at_unix_seconds: access_expires,
+                    refresh_token_expires_at_unix_seconds: 1_950_000_000,
+                    domain: "www.workbuddy.cn".to_string(),
+                    session_state: "s".to_string(),
+                    device_id: "dev".to_string(),
+                    minted_at_unix_seconds: 1,
+                    last_updated_at_unix_seconds: 1,
+                })
+                .unwrap();
+        }
+        let transport = CountingTransport::new();
+        let receipt = refresh_current_account_inner(
+            temp.path(),
+            "uid-2",
+            1_800_000_000,
+            |root, uid, now| {
+                let store = WorkBuddyLoginStore::new(root.to_path_buf());
+                renew_current_account_with(&transport, &store, uid, now)
+            },
+        )
+        .expect("充裕跳过也是成功回执");
+        assert!(!receipt.renewed, "充裕时跳过不轮换");
+        assert_eq!(transport.calls(), 0, "跳过零 HTTP");
+        assert_eq!(receipt.account_id, "uid-2");
+        assert_eq!(
+            receipt.access_expires_at_unix_seconds, 1_900_000_000,
+            "回执报第 2 个号的有效期，不是池首"
+        );
+        assert_eq!(receipt.display_name, "uid-2-name");
+    }
+}
 
 /// WorkBuddy 客户端 exe 探测（常见安装路径候选；TODO：迁移到 descriptor
 /// 安装位置发现 + 注册表探测，与 Trae 侧 trae_instance 的入口发现对齐）。
