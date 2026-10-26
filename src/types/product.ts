@@ -373,3 +373,54 @@ export interface RemoteDeviceSnapshot {
   readonly used_count: number;
   readonly max_count: number | null;
 }
+
+/**
+ * P2-1 WorkBuddy 成长中心（\`/v2/activity/growth/*\`）逐账号读结果。
+ * fail-soft：error 非空时其余字段缺省（不伪装成「没有任务」）。
+ */
+export interface WorkBuddyGrowthTaskDto {
+  readonly task_code: string;
+  readonly title: string;
+  readonly description: string;
+  readonly reward_credit: number;
+  readonly reward_energy: number;
+  /** not_accepted / accepted / in_progress / completed / claimed。 */
+  readonly accept_status: string;
+  readonly progress_current: number;
+  readonly progress_target: number;
+  readonly locked: boolean;
+  /** 当前可领（未锁 + completed；服务端口径，前端只读不推断）。 */
+  readonly claimable: boolean;
+}
+
+/** 成长中心单账号快照（任务列表 + 连签/能量/等级 + 可领积分合计）。 */
+export interface WorkBuddyGrowthAccountDto {
+  readonly profile_id: string;
+  readonly screen_name: string;
+  readonly tasks: readonly WorkBuddyGrowthTaskDto[];
+  readonly streak_days: number | null;
+  readonly next_tier: string | null;
+  readonly makeup_cards: number | null;
+  readonly energy: number | null;
+  readonly level: number | null;
+  readonly level_name: string | null;
+  /** 可领积分合计（仅未锁且 completed 任务的 reward_credit）。 */
+  readonly claimable_credits: number | null;
+  /** 降级读取失败（能量/等级读取失败不影响任务列表）。 */
+  readonly degraded: readonly string[];
+  /** 稳定错误码；null = 读取成功。 */
+  readonly error: string | null;
+}
+
+/** 成长任务领奖回执（幂等：already_claimed = 已领过，不多发）。 */
+export interface WorkBuddyGrowthClaimDto {
+  readonly profile_id: string;
+  readonly task_code: string;
+  /** claimed / already_claimed / not_claimable / rejected。 */
+  readonly outcome: string;
+  readonly credit: number;
+  readonly energy: number;
+  /** 业务拒绝原因（服务端文案；null = 无）。 */
+  readonly detail: string | null;
+}
+

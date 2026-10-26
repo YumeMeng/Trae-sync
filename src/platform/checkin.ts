@@ -9,12 +9,16 @@ import { CURRENT_PRODUCT_ID } from "../types/product";
 import type {
   WorkBuddyCheckinAccountStatusDto,
   WorkBuddyCheckinParticipationDto,
+  WorkBuddyGrowthAccountDto,
+  WorkBuddyGrowthClaimDto,
 } from "../types/product";
 import { safeUiErrorMessage } from "../utils/safeUiError";
 import {
   claimWorkBuddyCheckinBatch,
+  claimWorkBuddyGrowthTask,
   fetchWorkBuddyAutoCheckinStatus,
   fetchWorkBuddyCheckinOverview,
+  fetchWorkBuddyGrowthOverview,
   listWorkBuddyCheckinAccounts,
   type WorkBuddyAutoCheckinStatusDto,
 } from "./workbuddyAdapter";
@@ -52,11 +56,16 @@ export interface TraeCheckinSnapshot {
   readonly error: string | null;
 }
 
-/** WorkBuddy 签到快照：逐账号状态 + 参与集 + 自动签到台账。 */
+/** WorkBuddy 签到快照：逐账号状态 + 参与集 + 自动签到台账 + 成长中心（P2-1）。 */
 export interface WorkBuddyCheckinSnapshot {
   readonly rows: readonly WorkBuddyCheckinAccountStatusDto[] | null;
   readonly participation: readonly WorkBuddyCheckinParticipationDto[] | null;
   readonly auto: WorkBuddyAutoCheckinStatusDto | null;
+  /**
+   * 成长中心逐账号快照（P2-1 只读）：null = 读取失败（区块整体不渲染，
+   * 与签到行失败态分离——成长中心是增量信息，读不到不冒充「没有任务」）。
+   */
+  readonly growth: readonly WorkBuddyGrowthAccountDto[] | null;
   readonly error: string | null;
 }
 
@@ -102,10 +111,12 @@ async function readTraeCheckin(): Promise<CheckinSnapshot> {
 
 /** 读取 WorkBuddy 签到数据：逐账号状态批查 + 参与集 + 台账，单路失败只降级该区块。 */
 async function readWorkBuddyCheckin(): Promise<CheckinSnapshot> {
-  const [rows, participation, auto] = await Promise.allSettled([
+  const [rows, participation, auto, growth] = await Promise.allSettled([
     fetchWorkBuddyCheckinOverview(null),
     listWorkBuddyCheckinAccounts(),
     fetchWorkBuddyAutoCheckinStatus(),
+    // P2-1 成长中心（增量信息）：失败只让该区块消失，不影响签到行。
+    fetchWorkBuddyGrowthOverview(null),
   ]);
   return {
     kind: "workbuddy",
@@ -113,6 +124,7 @@ async function readWorkBuddyCheckin(): Promise<CheckinSnapshot> {
       rows: rows.status === "fulfilled" ? rows.value : null,
       participation: participation.status === "fulfilled" ? participation.value : null,
       auto: auto.status === "fulfilled" ? auto.value : null,
+      growth: growth.status === "fulfilled" ? growth.value : null,
       error: rows.status === "rejected"
         ? safeUiErrorMessage(rows.reason, "签到状态暂时不可读取，请稍后重试。")
         : null,
@@ -171,6 +183,17 @@ async function runWorkBuddyCheckin(ids: readonly string[]): Promise<CheckinBatch
       detail_code: item.detail_code,
     })),
   };
+}
+
+/**
+ * 领取一条成长任务奖励（P2-1 写通道；单次确认入口）。
+ * 幂等由后端「先查后写 + 服务端 already_claimed」双重兜底，前端不重试。
+ */
+export function claimGrowthTask(
+  profileId: string,
+  taskCode: string,
+): Promise<WorkBuddyGrowthClaimDto> {
+  return claimWorkBuddyGrowthTask(profileId, taskCode);
 }
 
 /** 产品 → 批量签到执行器（声明式登记）。 */

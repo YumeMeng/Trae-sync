@@ -99,6 +99,9 @@ pub mod workbuddy_backup;
 pub mod workbuddy_credential;
 // P17-T4c③：WorkBuddy 直连签到（官方接口 status/claim，幂等语义对齐 Trae）。
 pub mod workbuddy_checkin;
+// P2-1：WorkBuddy 成长中心接口（/v2/activity/growth/* 类型化客户端；
+// 只做契约清晰的读 + 任务领奖，其余标「需实测」未实现——见模块头注释）。
+pub mod workbuddy_growth;
 // P17-T4c②：WorkBuddy 登录代次容器（WBSESSN1 DPAPI，纪律与 fused 同构）。
 pub mod workbuddy_login_credential;
 // P0-3：WorkBuddy refresh 单飞守卫 + 失效链熔断（一次性轮换 token 的并发护栏）。

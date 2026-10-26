@@ -693,6 +693,31 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     // 401/403 报因需含「客户端风控升级可能」（探查报告 b7-findings §3.3）。
     "WorkBuddy 登录会话与本机客户端身份不一致，请在 WorkBuddy 中重新登录后再试；重新登录后仍失败的话，存在客户端风控升级可能（新版客户端签到请求已加入设备风控校验）。",
   ],
+  // ===== P2-1 成长中心（/v2/activity/growth/*）稳定码 =====
+  [
+    /workbuddy_growth_auth_mismatch/i,
+    "WorkBuddy 登录会话与成长中心不一致，请在 WorkBuddy 中重新登录后再试；重新登录后仍失败的话，存在客户端风控升级可能。",
+  ],
+  [
+    /workbuddy_growth_account_missing/i,
+    "这个账号还不在账号池里，请先保存该账号再查看成长中心。",
+  ],
+  [
+    /workbuddy_growth_task_unknown/i,
+    "这个成长任务已不在当前活动里（可能刚改版），请刷新后重新查看。",
+  ],
+  [
+    /workbuddy_growth_parse_failed/i,
+    "成长中心返回的数据无法识别，请稍后刷新重试。",
+  ],
+  [
+    /workbuddy_growth_request_failed|workbuddy_growth_overview_join_failed|workbuddy_growth_claim_join_failed/i,
+    "成长中心暂时连不上，请稍后刷新重试。",
+  ],
+  [
+    /workbuddy_growth_credentials_incomplete/i,
+    "该账号凭据不完整，请重新保存账号。",
+  ],
   [
     /workbuddy_session_file_missing/i,
     "未检测到 WorkBuddy 登录记录，请先在 WorkBuddy 客户端中登录。",

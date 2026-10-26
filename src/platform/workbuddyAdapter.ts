@@ -6,6 +6,8 @@ import type {
   WorkBuddyCheckinParticipationDto,
   WorkBuddyCheckinStatusDto,
   WorkBuddyDeepHealthDto,
+  WorkBuddyGrowthAccountDto,
+  WorkBuddyGrowthClaimDto,
   WorkBuddyAccountEntryDto,
   WorkBuddyAccountsPurgeDto,
   WorkBuddyLoginSummaryDto,
@@ -102,6 +104,32 @@ export function claimWorkBuddyCheckinBatch(
 ): Promise<readonly WorkBuddyCheckinBatchItemDto[]> {
   return invoke<readonly WorkBuddyCheckinBatchItemDto[]>("workbuddy_checkin_claim_batch", {
     profileIds: [...profileIds],
+  });
+}
+
+/**
+ * 成长中心逐账号读取（P2-1；只读）：任务列表 + 进度 + 可领积分 + 连签/能量/等级。
+ * profileId=null = 全池批查（后端 fail-soft：单账号失败落条目 error）。
+ */
+export function fetchWorkBuddyGrowthOverview(
+  profileId: string | null,
+): Promise<readonly WorkBuddyGrowthAccountDto[]> {
+  return invoke<readonly WorkBuddyGrowthAccountDto[]>("get_workbuddy_growth_overview", {
+    profileId,
+  });
+}
+
+/**
+ * 成长任务领奖（P2-1；写，单次确认入口）：后端先查后写——任务不在可领状态时
+ * 直接回 not_claimable 且不发写请求；重复领取由服务端 already_claimed 幂等兜底。
+ */
+export function claimWorkBuddyGrowthTask(
+  profileId: string,
+  taskCode: string,
+): Promise<WorkBuddyGrowthClaimDto> {
+  return invoke<WorkBuddyGrowthClaimDto>("workbuddy_growth_claim_task", {
+    profileId,
+    taskCode,
   });
 }
 

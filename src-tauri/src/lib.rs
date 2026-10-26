@@ -124,6 +124,8 @@ mod workbuddy_library_commands;
 // Trae 备份域深度）+ 探针数据面命令（环境页连接卡）。
 mod workbuddy_backup_commands;
 mod workbuddy_schedule;
+// P2-1：WorkBuddy 成长中心命令面（读/写分离；写走签到同门禁与失败处理）。
+mod workbuddy_growth_commands;
 // P16-T4：新账号「从客户端捕获」入池编排（spec docs/specs/p16-account-capture.md）。
 mod account_capture;
 // P12-R3：插件域（P5-8b 插件 tab：ADR-0023 环境插件清单 + ADR-0026 实时同步）
@@ -1466,6 +1468,10 @@ pub fn run() {
             workbuddy_schedule::list_workbuddy_checkin_accounts,
             workbuddy_schedule::workbuddy_checkin_claim_profile,
             workbuddy_schedule::workbuddy_checkin_claim_batch,
+            // P2-1 成长中心（读/写分离）：读 = 任务列表 + 进度 + 可领积分；
+            // 写 = 单条任务领奖（先查后写、单次发送、幂等由 already_claimed 兜底）。
+            workbuddy_growth_commands::get_workbuddy_growth_overview,
+            workbuddy_growth_commands::workbuddy_growth_claim_task,
             // U-1 数据层：本地备注名（脱敏手机号为登录/补采自动写入，无独立命令）。
             // G11 手机号补录：完整手机号写凭据包（DPAPI 加密，与令牌同级）。
             // U-6 W4：资产库三态筛选——归档开关 / 占用统计 / 彻底删除记录。

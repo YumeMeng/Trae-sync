@@ -420,6 +420,12 @@ impl WorkBuddyCheckinSession {
         &self.credentials
     }
 
+    /// 复用同一 reqwest 客户端（P2-1 成长中心接口共用连接池/超时配置，
+    /// 不另建一套 HTTP 客户端）。
+    pub fn http_client(&self) -> reqwest::blocking::Client {
+        self.http.clone()
+    }
+
     /// 查询签到状态（只读）。
     pub fn status(&self) -> Result<WorkBuddyCheckinOutcome, WorkBuddyCheckinError> {
         checkin_status(&self.http, &self.credentials)

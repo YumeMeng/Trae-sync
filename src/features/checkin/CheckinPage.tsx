@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, UserPlus } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import type { AppPage } from "../../components/NavigationRail";
 import { loadCheckinSnapshot, type CheckinSnapshot } from "../../platform/checkin";
 import { EmptyState } from "../../components/shared/EmptyState";
@@ -7,6 +7,8 @@ import { CheckinRows } from "./CheckinRows";
 import { AutoCheckinResults, type AutoResultRow } from "./components/AutoCheckinResults";
 import { CheckinBatchBar } from "./components/CheckinBatchBar";
 import { CheckinPageHeader } from "./components/CheckinPageHeader";
+import { CheckinRefreshAction } from "./components/CheckinRefreshAction";
+import { GrowthBlock } from "./components/GrowthBlock";
 import {
   useCheckinLiveEvents,
   type AutoCheckinFinishedPayload,
@@ -186,21 +188,9 @@ export function CheckinPage({ productId, active, onNavigate }: CheckinPageProps)
     detailCode: item.detailCode,
   }));
 
-  const headerActions = view.refresh !== null && view.error === null ? (
-    <div className="page-header__actions">
-      <button
-        className="btn"
-        type="button"
-        onClick={handleRefresh}
-        disabled={refreshing || !view.refresh.enabled}
-        data-testid={view.refresh.testId}
-        title={view.refresh.hint}
-      >
-        <RefreshCw size={15} className={refreshing ? "icon-spin" : undefined} aria-hidden="true" />
-        {view.refresh.label}
-      </button>
-    </div>
-  ) : undefined;
+  const headerActions = (
+    <CheckinRefreshAction view={view} refreshing={refreshing} onRefresh={handleRefresh} />
+  );
 
   // 门控：首次读取完成前只保留页头（键盘焦点与切页一致），不发主体。
   const loading = active && snapshot === null;
@@ -209,9 +199,7 @@ export function CheckinPage({ productId, active, onNavigate }: CheckinPageProps)
     <section className="checkin-page" role="region" aria-label={view.title}>
       <CheckinPageHeader productId={productId} action={loading ? undefined : headerActions} />
 
-      {loading && (
-        <EmptyState title="正在读取签到信息…" className="checkin-page__empty" />
-      )}
+      {loading && <EmptyState title="正在读取签到信息…" className="checkin-page__empty" />}
 
       {/* 未登记产品（FIX-13 / M-7）：一句「暂不支持」占位，不套用任一产品的签到能力。 */}
       {!loading && view.unsupportedProduct === true && (
@@ -276,6 +264,9 @@ export function CheckinPage({ productId, active, onNavigate }: CheckinPageProps)
           <AutoCheckinResults rows={autoRows} productId={productId} />
         </section>
       )}
+
+      {/* P2-1 成长中心（WB 增量区块）：任务列表 + 进度 + 可领积分 + 领取。 */}
+      {!loading && <GrowthBlock snapshot={snapshot} onReload={() => void load()} />}
 
       {/* 空态：一句结论 + 一个入口。 */}
       {!loading && view.error === null && view.rows.length === 0 && view.empty !== null && (

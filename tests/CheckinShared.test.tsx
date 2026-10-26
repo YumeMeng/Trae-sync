@@ -167,6 +167,7 @@ describe("CheckinBatchBar（P4b-4 替代 CheckinActionsRow：动作由视图模�
         ],
         participation: null,
         auto: null,
+        growth: null,
         error: null,
       },
     };
