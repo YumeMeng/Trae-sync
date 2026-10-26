@@ -3,10 +3,9 @@
  * 数据面 useTraeLibrary / useWbLibrary 经 libraryAssemblers 的 ASSEMBLERS 查表（键 = productId，页面零产品判断、
  * 零 invoke、零命令名）；视图模型 registry.libraryViewFor；展示组件 LibraryShell / LibrarySessionsBody / LibraryTree /
  * SessionViewer / LibraryInfoTab / LibraryBatchBar / LibraryArchiveBar / WbCheckupCard / 两组确认弹层。
- * 本文件不发明文案与 testid：标题、tab、锚点、空态句一律取自 LibraryView。动作接线（选择态、删除三链、归档编排、
- * 三条归并链、插件安装/卸载、备份对比校验、WB 体检）抽到 useLibrarySelection / useLibraryPageActions /
- * useArchiveActions / useLibraryMergeActions / usePluginTab / useLibraryVerification；
- * 页面只做装配与分发（动作 id 判别顺序：归档 → 删除 → 归并 → 插件 → 校验 → 体检 → 刷新/返回 → 透出）。
+ * 本文件不发明文案与 testid：标题、tab、锚点、空态句一律取自 LibraryView。动作接线（选择态 / 删除三链 / 归档编排 /
+ * 归并三链 / 插件安装卸载 / 备份对比校验 / WB 体检）抽到 useLibrarySelection / useLibraryPageActions / useArchiveActions /
+ * useLibraryMergeActions / usePluginTab / useLibraryVerification；页面只做装配与分发（判别顺序见 handleAction）。
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LIBRARY_TEXTS, fillLibraryText, libraryCapabilitiesFor,
@@ -40,7 +39,7 @@ import { useLibraryMergeActions } from "./components/useLibraryMergeActions";
 export const LIBRARY_DELETE_CONFIRM_TEST_ID = "delete-confirm";
 /** 未登记产品的兜底出口：不发明假回执。 */
 const NO_ACTION = () => undefined;
-/** 未登记产品的兜底：无删除目标、刷新不发起读取、无归档/归并候选（页面已 fail-closed 渲染）。 */
+/** 未登记产品的兜底：无删除目标 / 不发起刷新 / 无归档·归并候选（页面已 fail-closed 渲染）。 */
 const NO_TARGETS = (_sessionIds: readonly string[], _projectIds: readonly string[]): readonly DeleteTargetView[] => [];
 const NO_REFRESH = async (): Promise<{ readonly ok: boolean }> => ({ ok: true });
 const NO_VISIBLE = (): readonly string[] => [];
@@ -65,10 +64,11 @@ export interface LibraryPageProps {
   readonly onOpenLibraryDetail?: (libraryId: string) => void;
   /** 其余动作（插件 / 空态引导）：原样透出，本票不实现。 */
   readonly onAction?: (actionId: string) => void;
+  readonly onOpenSettings?: () => void; // P1-4：存储根未初始化状态块「去设置页」（缺省不渲染按钮）
 }
 
 export function LibraryPage(props: LibraryPageProps) {
-  const { active, productId, libraryId = "master", libraryDisplayName, onBack, onAction } = props;
+  const { active, productId, libraryId = "master", libraryDisplayName, onBack, onAction, onOpenSettings } = props;
   const now = new Date();
   const [activeTab, setActiveTab] = useState<LibraryTabId>("sessions");
   const [searchText, setSearchText] = useState("");
@@ -268,7 +268,7 @@ export function LibraryPage(props: LibraryPageProps) {
       {!blocked && view.stats !== null && <LibraryStatsCard view={view.stats} />}
       {view.loadingNote !== null && <EmptyState role="status" description={view.loadingNote} />}
       {/* 读取失败卡与整页空态卡（旧锚 history-error / history-guide）：锚点与引导动作取自视图。 */}
-      {view.error !== null && <LibraryErrorCard error={view.error} onRetry={() => void refresh()} />}
+      {view.error !== null && <LibraryErrorCard error={view.error} onRetry={() => void refresh()} onOpenSettings={onOpenSettings} />}
       {view.empty !== null && <LibraryEmptyCard empty={view.empty} onAction={handleAction} />}
       {/* tab 面板按 view.tabs 切换（WB 无 tab：正文直接落树 + 查看器 + 体检卡）；
           插件 tab 面板按视图形态给工作台或说明卡（只读库 / 副环境），库信息 tab 面板给信息卡 + 备份对比。 */}

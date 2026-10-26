@@ -61,10 +61,11 @@ export interface AccountsPageProps {
   readonly onDetailAction?: (rowId: string, actionId: string) => void;
   /** 适配器面数据（旧 adapter 注入路径，仅测试传）：注入 TRAE 快照的 traePool / poolStatusLabel。 */
   readonly adapterPool?: AccountSnapshot;
+  readonly onOpenSettings?: () => void; // P1-4：存储根未初始化状态块「去设置页」（缺省不渲染按钮）
 }
 
 export function AccountsPage(props: AccountsPageProps) {
-  const { active, productId, onOpenDetail, onHeaderAction, onRowAction, onDetailAction, adapterPool } = props;
+  const { active, productId, onOpenDetail, onHeaderAction, onRowAction, onDetailAction, adapterPool, onOpenSettings } = props;
   const adapter = PAGE_ADAPTERS[productId];
   const { snapshot: data, loading, error, refreshLocal } = useAccountsSnapshot(productId, active);
   const { progress, reset: progressReset } = useAccountBatchProgress(adapter?.progressId ?? productId);
@@ -207,9 +208,9 @@ export function AccountsPage(props: AccountsPageProps) {
     : adapter === undefined ? accountsViewFor({ productId } as unknown as AccountsSnapshot) : null;
 
   // 拿不到快照（首次加载中 / 已清态 / 首次读取失败）：只渲染外壳，读取失败给错误卡
-  // （带重试），绝不用空账号冒充读取失败。
+  // （带重试），绝不用空账号冒充读取失败。P1-4：存储根未初始化改渲染专用状态块。
   if (view === null) return (
-    <AccountsSkeleton productId={productId} error={error} onRetry={handleRefreshLocal} retrying={loading} />
+    <AccountsSkeleton productId={productId} error={error} onRetry={handleRefreshLocal} retrying={loading} onOpenSettings={onOpenSettings} />
   );
 
   const { filters } = view;

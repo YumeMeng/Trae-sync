@@ -344,6 +344,19 @@ html.is-maximized .title-bar__winctl--close {
   margin-top: 6px;
 }
 
+/* 「存储根未初始化」专用状态块（P1-4）：指引与结论分两行读，
+   指引行稍强调一档（它是用户下一步动作），色相沿用文本层级，不引入新色。 */
+.storage-unavailable .empty-state__desc {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 52em;
+}
+
+.storage-unavailable__action {
+  color: var(--text-2);
+}
+
 /* 区块能力三态说明卡的外层槽位（数据属性挂载点，自身不承载视觉）。 */
 .capability-section {
   min-width: 0;

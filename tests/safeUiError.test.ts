@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   isReadAuthorizationInvalidationError,
+  isStorageUnavailableError,
   masterArchiveCommitFailure,
   safeUiErrorMessage,
   safeUiRecommendedAction,
+  STORAGE_UNAVAILABLE_ACTION,
+  STORAGE_UNAVAILABLE_MESSAGE,
 } from "../src/utils/safeUiError";
 
 describe("读取授权失效错误映射", () => {
@@ -171,6 +174,24 @@ describe("读取授权失效错误映射", () => {
   ])("登录错误 %s 使用稳定脱敏提示", (code, message) => {
     // 后端登录失败以稳定错误码字符串返回，不含 Token 或回调正文。
     expect(safeUiErrorMessage(code, "fallback")).toBe(message);
+  });
+
+  // ===== P1-4（WB-AUDIT-A 附注 b）：storage_root 为空 → 全部 WB 命令失败 =====
+  it("workbuddy_storage_unavailable 映射为可操作文案，不与通用存储根提示混淆", () => {
+    expect(safeUiErrorMessage("workbuddy_storage_unavailable", "fallback")).toBe(STORAGE_UNAVAILABLE_MESSAGE);
+    expect(safeUiErrorMessage("workbuddy_storage_unavailable", "fallback")).toContain("存储根未初始化");
+    // 指引必须是真实修复入口：说明应用内暂无初始化/迁移入口，指向设置页备份与恢复步骤。
+    expect(safeUiRecommendedAction("workbuddy_storage_unavailable", "fallback")).toBe(STORAGE_UNAVAILABLE_ACTION);
+    expect(STORAGE_UNAVAILABLE_ACTION).toContain("设置页的「备份」区");
+    expect(STORAGE_UNAVAILABLE_ACTION).not.toContain("设置 → 存储");
+    // 不能落进通用 storage_root_unavailable 那句「检查磁盘后重试」。
+    expect(safeUiErrorMessage("workbuddy_storage_unavailable", "fallback")).not.toBe(
+      safeUiErrorMessage("storage_root_unavailable", "fallback"),
+    );
+    // 映射后的文案仍可被页面判定为「本错误」（状态块判定用）。
+    expect(isStorageUnavailableError("workbuddy_storage_unavailable")).toBe(true);
+    expect(isStorageUnavailableError(STORAGE_UNAVAILABLE_MESSAGE)).toBe(true);
+    expect(isStorageUnavailableError("boom")).toBe(false);
   });
 
   // P0-3：refresh 失效链熔断（自动刷新已停止）与普通刷新失败必须区分——

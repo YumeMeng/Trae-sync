@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { EmptyState } from "../../components/shared/EmptyState";
+import { StorageUnavailableBlock } from "../../components/shared/StorageUnavailableBlock";
+import { isStorageUnavailableError } from "../../utils/safeUiError";
 import { ProductBadge } from "../../components/shared/ProductBadge";
 import {
   captureTraeCnAccount, cleanupMasterEmptyProjects, closeEnvironmentInstance, createEnvironment, deleteEnvironment,
@@ -84,6 +86,8 @@ export interface EnvironmentPageProps {
   readonly onOpenEnvDetail?: (envId: string) => void;
   /** 其余动作（WB 深度检测等未接线项）：原样透出。 */
   readonly onAction?: (actionId: string) => void;
+  /** P1-4：存储根未初始化状态块「去设置页」（缺省不渲染按钮）。 */
+  readonly onOpenSettings?: () => void;
 }
 
 /** 骨架页头（无刷新动作）：与实页共用 Frame，故标题节点跨态复用、键盘焦点不丢。 */
@@ -99,12 +103,14 @@ const NO_ACTION = () => undefined;
  * 只替换 Frame 的**正文**——Frame 与页头由页面唯一 return 持有，故「首读中 →
  * 读到数据」不会重建 section / h1（导航移焦契约，App.test 锁定）。
  */
-function EnvironmentSkeletonBody({ error, onRetry, retrying, unsupported = false }: {
+function EnvironmentSkeletonBody({ error, onRetry, retrying, unsupported = false, onOpenSettings }: {
   readonly error: string | null;
   /** 缺省 = 本产品无读取入口（未登记产品），重试按钮禁用而不是假装能读。 */
   readonly onRetry?: () => void; readonly retrying: boolean;
   /** true = 产品未登记（FIX-13）：走「暂不支持」占位，不摆成读取失败。 */
   readonly unsupported?: boolean;
+  /** P1-4：存储根未初始化时跳设置页（缺省不渲染按钮）。 */
+  readonly onOpenSettings?: () => void;
 }) {
   if (unsupported) {
     return (
@@ -117,6 +123,9 @@ function EnvironmentSkeletonBody({ error, onRetry, retrying, unsupported = false
     <div data-testid="environment-skeleton">
       {error === null ? (
         <EmptyState role="status" description={LOADING_COPY} />
+      ) : isStorageUnavailableError(error) ? (
+        /* P1-4：存储根未初始化是全局性故障，给专用状态块（指引 + 去设置页），不落通用错误卡。 */
+        <StorageUnavailableBlock scope="环境状态" onOpenSettings={onOpenSettings} />
       ) : (
         <EmptyState panel role="alert" testId="environment-load-error" description={error}
           action={(
@@ -130,7 +139,7 @@ function EnvironmentSkeletonBody({ error, onRetry, retrying, unsupported = false
 }
 
 export function EnvironmentPage({
-  active, productId, onOpenMasterDetail, onOpenLibraryDetail, onOpenEnvDetail, onAction,
+  active, productId, onOpenMasterDetail, onOpenLibraryDetail, onOpenEnvDetail, onAction, onOpenSettings,
 }: EnvironmentPageProps) {
   const {
     snapshot: data, loading, error, refreshLocal, refreshFull, writeWorkBuddyDeepHealth,
@@ -203,7 +212,7 @@ export function EnvironmentPage({
         >
           {/* 未登记产品（FIX-13 / M-7）：一句「暂不支持」占位 + 不给重试（禁用而不是假装能读）。 */}
           <EnvironmentSkeletonBody error={failure} onRetry={unregistered ? undefined : refresh} retrying={pending}
-            unsupported={unregistered} />
+            unsupported={unregistered} onOpenSettings={onOpenSettings} />
         </EnvironmentPageFrame>
       </>
     );

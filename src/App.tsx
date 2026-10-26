@@ -309,7 +309,9 @@ export default function App() {
             </div>
           )}
           <div className="app-page" hidden={activePage !== "accounts"}>
-            <AccountsPage key={productId} productId={productId} active={activePage === "accounts"} />
+            {/* P1-4：存储根未初始化状态块的「去设置页」按钮（看备份与恢复步骤）。 */}
+            <AccountsPage key={productId} productId={productId} active={activePage === "accounts"}
+              onOpenSettings={() => handlePageChange("settings")} />
           </div>
           <div className="app-page" hidden={activePage !== "checkin"}>
             <CheckinPage
@@ -331,6 +333,7 @@ export default function App() {
               onOpenMasterDetail={handleOpenMasterDetail}
               onOpenLibraryDetail={ENV_DETAIL_AVAILABLE}
               onOpenEnvDetail={handleOpenEnvDetail}
+              onOpenSettings={() => handlePageChange("settings")}
             />
           </div>
           <div className="app-page" hidden={activePage !== "master-library"}>
@@ -347,6 +350,7 @@ export default function App() {
               onBack={() => handlePageChange("environment")}
               onOpenLibraryDetail={handleOpenLibraryDetailFromId}
               onAction={handleLibraryAction}
+              onOpenSettings={() => handlePageChange("settings")}
             />
           </div>
           <div className="app-page" hidden={activePage !== "settings"}>

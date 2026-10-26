@@ -1,5 +1,22 @@
 // 前端只显示稳定、可执行的错误提示，不把 Tauri/Rust 底层错误正文交给用户界面。
 
+// ===== P1-4：WorkBuddy 存储根未初始化（审计 WB-AUDIT-A 附注 b）=====
+// 生产目录库启动失败时 lib.rs 的 storage_root 为空，**全部** WB 命令都会报
+// workbuddy_storage_unavailable。前端此前只显示通用错误卡，用户不知道去哪修。
+// 文案与修复入口已核实（详见 .scratch/cmdr/P1-4-report.md）：
+//   · 设置页**没有**「存储」分区，且测试已锁「不把存储根伪装成日常设置」；
+//   · migrate_storage_root_command 仍被 Gate L 禁用（lib.rs:957-968）；
+//   · 启动失败的四类真实成因：其它实例占用租约 / 目录库状态不完整 / 密钥解封失败 /
+//     目录库写入协议不受支持。因此指引指向「关掉其它实例后重启 + 人工修复数据目录」，
+//     并如实说明应用内暂无初始化/迁移入口，而不是编造一个不存在的设置入口。
+export const STORAGE_UNAVAILABLE_TITLE = "存储根未初始化";
+/** 稳定人话（safeUiErrorMessage 映射值；同时作为页面判定「本错误」的锚文本）。 */
+export const STORAGE_UNAVAILABLE_MESSAGE =
+  "存储根未初始化：本机数据目录没有完成启动校验，WorkBuddy 相关功能全部暂不可用。";
+/** 可执行指引（safeUiRecommendedAction 映射值 + 状态块正文）。 */
+export const STORAGE_UNAVAILABLE_ACTION =
+  "先关闭其它正在运行的本应用实例并重启；仍失败说明数据目录本身需要人工修复（位于 %LOCALAPPDATA%\\Trae Sync）。应用内暂未提供存储根的初始化或迁移入口：设置页的「备份」区可查看备份位置，TRAE 下展开「查看恢复步骤」按步骤人工恢复，或升级到较新版本再试。";
+
 const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [
     /checkin_http_disabled/i,
@@ -656,6 +673,12 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     "归并未完成，数据保持操作前状态；请稍后重试。",
   ],
   // ===== P17-T5 WorkBuddy 并列骨架：WorkBuddy 域专属错误码 =====
+  // P1-4（WB-AUDIT-A 附注 b）：storage_root 为空时全部 WB 命令都报这个码，
+  // 必须排在下方 /storage_root_unavailable/ 等通用规则之前，且给可操作指引。
+  [
+    /workbuddy_storage_unavailable/i,
+    STORAGE_UNAVAILABLE_MESSAGE,
+  ],
   [
     /workbuddy_real_mode_required/i,
     "WorkBuddy 功能只在本机真实数据模式下可用，演示模式不可用。",
@@ -828,9 +851,24 @@ export function safeUiErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+/**
+ * 判断错误（或已经过 safeUiErrorMessage 映射的文案）是否为「存储根未初始化」。
+ * 页面据此把通用错误卡换成专用状态块：原始错误码与映射文案两种形态都要认，
+ * 因为读取 hook 落进 state 的已经是映射后的文案。
+ */
+export function isStorageUnavailableError(error: unknown): boolean {
+  const text = errorText(error);
+  if (/workbuddy_storage_unavailable/i.test(text)) return true;
+  return text.includes(STORAGE_UNAVAILABLE_MESSAGE);
+}
+
 /** 只返回固定的后续动作，避免把后端 recommended_action 原文带到 UI。 */
 export function safeUiRecommendedAction(error: unknown, fallback: string): string {
   const text = errorText(error);
+  // P1-4：必须排在下方 /storage_root_unavailable/ 之前——WB 的码是它的子串形态？
+  // 不是子串（workbuddy_storage_unavailable 不含 storage_root_unavailable），
+  // 但仍显式前置，避免将来词表增补时被通用「检查存储根」截胡成含糊指引。
+  if (/workbuddy_storage_unavailable/i.test(text)) return STORAGE_UNAVAILABLE_ACTION;
   if (/checkin_http_disabled/i.test(text)) {
     return "继续使用历史扫描或账号切换；真实签到需等待独立能力 Gate 开放。";
   }

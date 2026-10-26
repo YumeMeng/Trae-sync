@@ -1,4 +1,4 @@
-﻿import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import type { WorkspaceStateDto } from "../src/types/workspace";
@@ -482,5 +482,41 @@ describe("应用工作区入口", () => {
     fireEvent.click(screen.getByTestId("navigation-accounts"));
     expect(await screen.findByRole("region", { name: "账号" })).toBeVisible();
     expect(screen.queryByTestId("workbuddy-add-account-button")).not.toBeInTheDocument();
+  });
+
+  it("P1-4：WB 存储根未初始化 → 账号页专用状态块，「去设置页」跳到设置页", async () => {
+    // 切到 WorkBuddy 产品。
+    let current = { product_id: "workbuddy", display_name: "WorkBuddy" };
+    mockRoute("get_current_product", () => current);
+    mockRoute("set_current_product", (args: { productId: string }) => {
+      current = args.productId === "workbuddy"
+        ? { product_id: "workbuddy", display_name: "WorkBuddy" }
+        : { product_id: "trae_cn", display_name: "TRAE" };
+      return undefined;
+    });
+    // storage_root 为空 → 全部 WB 命令报 workbuddy_storage_unavailable。
+    mockRoute("get_workbuddy_session_health", () => Promise.reject(new Error("workbuddy_storage_unavailable")));
+    mockRoute("list_workbuddy_accounts", () => []);
+    mockRoute("get_workbuddy_checkin_overview", () => []);
+    mockRoute("list_workbuddy_checkin_accounts", () => []);
+
+    render(<App />);
+    // WB 存储根为空时总览页也读不到数据，故不等待总览证据带，只等产品切换器挂载。
+    const switcher = await screen.findByRole("combobox", { name: "当前产品" });
+    fireEvent.change(switcher, { target: { value: "workbuddy" } });
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "当前产品" })).toHaveValue("workbuddy");
+    });
+
+    fireEvent.click(screen.getByTestId("navigation-accounts"));
+    const block = await screen.findByTestId("storage-unavailable-block");
+    expect(block).toBeInTheDocument();
+    expect(screen.getByTestId("storage-unavailable-guidance").textContent).toContain("设置页的「备份」区");
+    // 不是通用错误卡。
+    expect(screen.queryByTestId("account-center__error")).not.toBeInTheDocument();
+
+    // 「去设置页」按钮 → 设置页 region 出现。
+    fireEvent.click(screen.getByTestId("storage-unavailable-open-settings"));
+    expect(await screen.findByRole("region", { name: "设置" })).toBeVisible();
   });
 });

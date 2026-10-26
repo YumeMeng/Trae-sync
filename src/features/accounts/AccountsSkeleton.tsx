@@ -1,5 +1,7 @@
 import { EmptyState } from "../../components/shared/EmptyState";
+import { StorageUnavailableBlock } from "../../components/shared/StorageUnavailableBlock";
 import { ProductBadge } from "../../components/shared/ProductBadge";
+import { isStorageUnavailableError } from "../../utils/safeUiError";
 import { ACCOUNT_TEXTS } from "./config";
 
 /**
@@ -16,9 +18,11 @@ export interface AccountsSkeletonProps {
   readonly onRetry?: () => void;
   /** 重试进行中（按钮禁用，防重复点击）。 */
   readonly retrying: boolean;
+  /** 跳转到设置页（看备份与恢复步骤）；页面未接导航能力时缺省，专用状态块不渲染按钮。 */
+  readonly onOpenSettings?: () => void;
 }
 
-export function AccountsSkeleton({ productId, error, onRetry, retrying }: AccountsSkeletonProps) {
+export function AccountsSkeleton({ productId, error, onRetry, retrying, onOpenSettings }: AccountsSkeletonProps) {
   return (
     <section className="account-center" role="region" aria-label={ACCOUNT_TEXTS.pageTitle}>
       <header className="page-header">
@@ -29,6 +33,8 @@ export function AccountsSkeleton({ productId, error, onRetry, retrying }: Accoun
       </header>
       {error === null ? (
         <EmptyState role="status" className="account-center__empty" description={ACCOUNT_TEXTS.loading} />
+      ) : isStorageUnavailableError(error) ? (
+        <StorageUnavailableBlock scope="账号信息" onOpenSettings={onOpenSettings} />
       ) : (
         <EmptyState
           role="alert"
