@@ -167,7 +167,7 @@ export function useRowActions(input: RowActionsInput): RowActionsResult {
       );
       if (receipt.transfer_error) {
         notify.warning(`切号成功，但历史会话过户失败（${receipt.transfer_error}）。`,
-          "会话归属可稍后重试过户兜底恢复，切号本身不受影响。");
+          "可再次执行切号以重试过户；切号本身不受影响。");
       }
       if (receipt.post_status && receipt.post_status !== "active") {
         notify.info(`客户端冷启动后登录态为 ${receipt.post_status}；如客户端提示重新登录，属切号预期行为。`);
