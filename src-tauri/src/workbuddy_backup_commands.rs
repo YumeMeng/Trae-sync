@@ -17,6 +17,8 @@
 //! - `get_workbuddy_probe_info`：客户端版本/安装路径/进程运行状态
 //!   （wb-explorer 探查的 18488 探针 API + 三级安装探测，只读、fail-soft，
 //!   供环境页连接卡展示——客户端未运行不是错误，如实回 null）。
+//!   **async + run_blocking + 30s TTL 缓存**（WB-AUDIT-B #12）：探测含阻塞
+//!   网络 IO（端口组逐个 2s 超时）与子进程枚举，绝不能在主线程跑。
 //!
 //! 备份源与目标目录与 purge 前置一致（单一事实来源）：
 //! - 源 = P19 决策 1 全纳入（workbuddy.db[-wal|-shm] + identity 材料 +
@@ -25,6 +27,8 @@
 //! - 目标 = `storage_root/workbuddy-backups`。
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -307,7 +311,7 @@ pub(crate) async fn delete_workbuddy_backups(
 
 /// 探针信息回执（全部字段 fail-soft——客户端未运行/探针不可达/安装未
 /// 探测到均如实回 null，不是错误；环境页连接卡恒可渲染）。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct WorkBuddyProbeInfoDto {
     /// 客户端进程运行状态（进程枚举失败 = None 不猜测）。
     pub running: Option<bool>,
@@ -344,13 +348,62 @@ pub(crate) fn workbuddy_probe_info_inner(
     }
 }
 
-/// WB 探针信息（环境页连接卡数据源；只读零写副作用——进程枚举 + 本地
-/// 探针 API GET + 安装路径三级探测，全部 fail-soft）。
-#[tauri::command]
-pub(crate) fn get_workbuddy_probe_info(
-    state: tauri::State<'_, AppState>,
-) -> Result<WorkBuddyProbeInfoDto, String> {
-    ensure_login_real_mode_workbuddy(&state)?;
+/// 探针结果缓存 TTL：30 秒内复用上次探测结果。
+///
+/// 理由：一次探测的固定成本是「进程枚举（起一次 PowerShell）+ 探针端口组
+/// 逐个 2s 超时 + 安装三级探测（再次进程枚举/常见路径/注册表）」，客户端
+/// 未运行时探针必走满 2s×3；环境页首读、手动刷新、轻刷新都会调同一命令，
+/// 30 秒窗口足以把重复读取的探测开销降为零，同时保证客户端刚启动/刚退出
+/// 最多 30 秒后如实反映（只读快照，陈旧窗口有界且可预期）。
+pub(crate) const WORKBUDDY_PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// 探针结果单槽缓存（进程内共享；命中不触发任何探测）。
+///
+/// 锁不跨探测持有：探测最长数秒，持有会把并发读取串成队列；窗口到期瞬间
+/// 的并发读可能各跑一次探测，但探测是只读快照，结果等价。锁中毒（他处
+/// panic）按未命中处理——宁可多重跑，也不误用旧值。
+pub(crate) struct WorkBuddyProbeCache {
+    ttl: Duration,
+    slot: Mutex<Option<(Instant, WorkBuddyProbeInfoDto)>>,
+}
+
+impl WorkBuddyProbeCache {
+    /// 建空缓存；`ttl` 为复用窗口。
+    pub(crate) const fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            slot: Mutex::new(None),
+        }
+    }
+
+    /// 窗口内命中即复用；未命中执行一次 `probe` 并回写时间戳与结果。
+    pub(crate) fn get_or_probe<F>(&self, probe: F) -> WorkBuddyProbeInfoDto
+    where
+        F: FnOnce() -> WorkBuddyProbeInfoDto,
+    {
+        let now = Instant::now();
+        if let Ok(slot) = self.slot.lock() {
+            if let Some((stamped_at, cached)) = slot.as_ref() {
+                if now.saturating_duration_since(*stamped_at) < self.ttl {
+                    return cached.clone();
+                }
+            }
+        }
+        let fresh = probe();
+        if let Ok(mut slot) = self.slot.lock() {
+            *slot = Some((Instant::now(), fresh.clone()));
+        }
+        fresh
+    }
+}
+
+/// 进程内探针缓存（环境页首读 / 手动刷新 / 轻刷新共用同一槽）。
+static WORKBUDDY_PROBE_CACHE: WorkBuddyProbeCache =
+    WorkBuddyProbeCache::new(WORKBUDDY_PROBE_CACHE_TTL);
+
+/// 一次真实探测（进程枚举 + 本地探针 API GET + 安装路径三级探测 + 数据根；
+/// 只读零写副作用，单维失败只让该维为 None）。
+pub(crate) fn workbuddy_probe_snapshot() -> WorkBuddyProbeInfoDto {
     // 进程枚举：成功 → 计数；失败（权限等）→ None 不猜测。
     let process_count =
         traesync_infrastructure::workbuddy_instance::list_workbuddy_processes()
@@ -379,12 +432,50 @@ pub(crate) fn get_workbuddy_probe_info(
         },
     );
     let data_root = traesync_infrastructure::workbuddy_transfer::default_data_root();
-    Ok(workbuddy_probe_info_inner(
-        process_count,
-        probe,
-        install,
-        data_root,
-    ))
+    workbuddy_probe_info_inner(process_count, probe, install, data_root)
+}
+
+/// 带缓存的探针读取（阻塞上下文专用；命中窗口内零探测开销）。
+pub(crate) fn workbuddy_probe_info_cached() -> WorkBuddyProbeInfoDto {
+    WORKBUDDY_PROBE_CACHE.get_or_probe(workbuddy_probe_snapshot)
+}
+
+/// 探针阻塞段外壳：把一次探测调度到阻塞线程池并等待回执。
+///
+/// 与 check_workbuddy_login_health 同法（run_blocking + 稳定 join 错误码）：
+/// 探测是阻塞网络 IO + 子进程枚举，绝不能在 Tauri 主线程执行——客户端未
+/// 运行时必走满 2s×3 端口超时，环境页首读/刷新会冻结 WebView。
+pub(crate) async fn workbuddy_probe_blocking<P>(probe: P) -> Result<WorkBuddyProbeInfoDto, String>
+where
+    P: FnOnce() -> WorkBuddyProbeInfoDto + Send + 'static,
+{
+    run_blocking("workbuddy_probe_join_failed", move || Ok(probe())).await
+}
+
+/// 命令内核（注入探测闭包，离线单测门禁顺序与阻塞外壳）。
+pub(crate) async fn get_workbuddy_probe_info_inner<P>(
+    state: &AppState,
+    probe: P,
+) -> Result<WorkBuddyProbeInfoDto, String>
+where
+    P: FnOnce() -> WorkBuddyProbeInfoDto + Send + 'static,
+{
+    // 门禁先于调度：非真实模式直接拒绝，不占阻塞线程池、不触发任何探测。
+    ensure_login_real_mode_workbuddy(state)?;
+    workbuddy_probe_blocking(probe).await
+}
+
+/// WB 探针信息（环境页连接卡数据源；只读零写副作用——进程枚举 + 本地
+/// 探针 API GET + 安装路径三级探测，全部 fail-soft）。
+///
+/// **async + run_blocking**（WB-AUDIT-B #12 修复）：模式门禁先于调度（拒绝
+/// 时不占阻塞池），真实探测在阻塞线程池执行；30 秒 TTL 缓存让重复读取
+/// 直接命中，不再每次冻结一个探测周期。
+#[tauri::command]
+pub(crate) async fn get_workbuddy_probe_info(
+    state: tauri::State<'_, AppState>,
+) -> Result<WorkBuddyProbeInfoDto, String> {
+    get_workbuddy_probe_info_inner(&state, workbuddy_probe_info_cached).await
 }
 
 // ============================================================================
@@ -394,6 +485,9 @@ pub(crate) fn get_workbuddy_probe_info(
 #[cfg(test)]
 mod workbuddy_backup_commands_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tauri::Manager;
     use tempfile::tempdir;
 
     /// 备份源夹具（workbuddy_backup 模块同款：配置 + 凭据 + 数据根成员），
@@ -548,5 +642,121 @@ mod workbuddy_backup_commands_tests {
         let degraded = workbuddy_probe_info_inner(Some(0), None, None, None);
         assert_eq!(degraded.running, Some(false));
         assert_eq!(degraded.version, None);
+    }
+
+    /// 探针夹具：固定回执（不触真实探测——单测不得起 PowerShell / 打端口）。
+    fn probe_fixture(version: &str) -> WorkBuddyProbeInfoDto {
+        workbuddy_probe_info_inner(
+            Some(2),
+            Some((
+                "workbuddy-desktop".to_string(),
+                version.to_string(),
+                "win32".to_string(),
+            )),
+            Some((PathBuf::from("E:/软件/workbuddy/WorkBuddy.exe"), "common_path".to_string())),
+            Some(PathBuf::from("C:/Users/u/.workbuddy")),
+        )
+    }
+
+    /// 缓存窗口内第二次读取**不重复探测**（探测计数注入断言）：命中直接
+    /// 复用首读结果，探测计数保持 1。
+    #[test]
+    fn probe_cache_reuses_result_within_ttl_without_reprobing() {
+        let cache = WorkBuddyProbeCache::new(WORKBUDDY_PROBE_CACHE_TTL);
+        let probes = AtomicUsize::new(0);
+        let probe = || {
+            probes.fetch_add(1, Ordering::SeqCst);
+            probe_fixture("1.2.3")
+        };
+        let first = cache.get_or_probe(probe);
+        assert_eq!(probes.load(Ordering::SeqCst), 1, "首读必须真实探测一次");
+        // 30 秒窗口内的第二次读取：零探测、结果一致。
+        let second = cache.get_or_probe(|| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            probe_fixture("9.9.9")
+        });
+        assert_eq!(probes.load(Ordering::SeqCst), 1, "TTL 内第二次调用不得重复探测");
+        assert_eq!(second, first, "命中回执与首读一致");
+        assert_eq!(second.version.as_deref(), Some("1.2.3"), "不得用新探测覆盖旧值");
+    }
+
+    /// TTL 到期后必须重新探测（陈旧窗口有界——客户端刚启动/刚退出最多
+    /// 滞后 30 秒，窗口过期即刷新）。
+    #[test]
+    fn probe_cache_reprobes_after_ttl_expiry() {
+        let cache = WorkBuddyProbeCache::new(Duration::ZERO);
+        let probes = AtomicUsize::new(0);
+        let run = || {
+            cache.get_or_probe(|| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                probe_fixture("1.2.3")
+            })
+        };
+        run();
+        run();
+        assert_eq!(probes.load(Ordering::SeqCst), 2, "窗口过期后必须重新探测");
+    }
+
+    /// async 命令调用链：真实模式放行并把探测回执原样透传（阻塞外壳在
+    /// 阻塞线程池执行，闭包注入故不触真实探测）。
+    #[test]
+    fn probe_command_chain_returns_probe_result_in_real_mode() {
+        let root = tempfile::tempdir().unwrap();
+        let state = crate::test_support::make_real_mode_state(root.path());
+        let probes = Arc::new(AtomicUsize::new(0));
+        let probes_in_probe = Arc::clone(&probes);
+        let result =
+            tauri::async_runtime::block_on(get_workbuddy_probe_info_inner(&state, move || {
+                probes_in_probe.fetch_add(1, Ordering::SeqCst);
+                probe_fixture("1.2.3")
+            }))
+            .unwrap();
+        assert_eq!(result, probe_fixture("1.2.3"));
+        assert_eq!(probes.load(Ordering::SeqCst), 1, "命令壳恰好触发一次探测");
+    }
+
+    /// async 命令门禁先于调度：fixture 模式直接拒绝，且**零探测**（不占
+    /// 阻塞线程池、不做任何 IO）。
+    #[test]
+    fn probe_command_rejects_non_real_mode_before_probing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = crate::test_support::make_fixture_mode_state(root.path());
+        let probes = Arc::new(AtomicUsize::new(0));
+        let probes_in_probe = Arc::clone(&probes);
+        let error =
+            tauri::async_runtime::block_on(get_workbuddy_probe_info_inner(&state, move || {
+                probes_in_probe.fetch_add(1, Ordering::SeqCst);
+                probe_fixture("1.2.3")
+            }))
+            .unwrap_err();
+        assert_eq!(error, "workbuddy_real_mode_required");
+        assert_eq!(probes.load(Ordering::SeqCst), 0, "门禁拒绝不得触发探测");
+    }
+
+    /// 注册形态的 async 命令可直接 await 调用（`#[tauri::command] async fn` +
+    /// `tauri::State` 的调用链不变——签名改 async 不破命令注册契约）。
+    #[test]
+    fn probe_command_is_callable_as_async_command_with_state() {
+        let root = tempfile::tempdir().unwrap();
+        let state = crate::test_support::make_fixture_mode_state(root.path());
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .build(tauri::generate_context!())
+            .unwrap();
+        // fixture 模式：门禁拒绝先于探测，故本用例零真实 IO（不起 PowerShell/
+        // 不打端口），只验证 async 命令签名与 State 注入仍可被调用。
+        let error =
+            tauri::async_runtime::block_on(get_workbuddy_probe_info(app.state::<AppState>()))
+                .unwrap_err();
+        assert_eq!(error, "workbuddy_real_mode_required");
+    }
+
+    /// 阻塞外壳 join 失败映射为稳定错误码（探测 panic 不得把命令挂死）。
+    #[test]
+    fn probe_blocking_maps_join_failure_to_stable_error_code() {
+        let result = tauri::async_runtime::block_on(workbuddy_probe_blocking(
+            || -> WorkBuddyProbeInfoDto { panic!("故意 panic：验证探针 join 失败映射") },
+        ));
+        assert_eq!(result, Err("workbuddy_probe_join_failed".to_string()));
     }
 }
