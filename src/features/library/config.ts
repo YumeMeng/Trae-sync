@@ -255,10 +255,12 @@ export const LIBRARY_TEXTS = {
   wbPurgeConfirmTitle: "彻底删除会话", wbPurgeConfirmLine1: "将把所选 {count} 条会话连同正文文件一并删除，不可恢复。", wbPurgeConfirmLine2: "执行前会先关闭客户端，再创建一份独立保留的安全备份（含 workbuddy.db 与正文目录，不占用你的备份链）；备份失败则整单拒绝。",
   wbPurgeConfirmLine3: "执行时如客户端在运行会先关闭再重启。", wbPurgeConfirm: "彻底删除", wbPurgeConfirmBusy: "删除中…", wbPurgeConfirmTestId: "workbuddy-library-purge-confirm",
   // WB cwd 归并确认（WB521-537）
-  wbMergeConfirmTitle: "归并项目目录", wbMergeConfirmLine1: "将把以下 {count} 个变体目录的会话归并到 {cwd}（同一 cwd 的历史转义形态收敛）：{variants}。", wbMergeConfirmLine2: "归并只改写本机索引归属与正文目录位置，不删除任何会话。", wbMergeConfirmLine3: "执行时如客户端在运行会先关闭再重启。",
+  wbMergeConfirmTitle: "归并项目目录", wbMergeConfirmLine1: "将把以下 {count} 个变体目录的会话归并到 {cwd}（同一 cwd 的历史转义形态收敛）：{variants}。", wbMergeConfirmLine2: "归并只改写本机索引归属与正文目录位置，并补登记云端归属（不删除任何会话）。", wbMergeConfirmLine3: "执行时如客户端在运行会先关闭再重启。",
   wbMergeConfirm: "确认归并", wbMergeConfirmBusy: "归并中…", wbMergeConfirmTestId: "workbuddy-library-merge-confirm",
   // WB 回执（WB132-173；tail.restarted 追加「已重启客户端」）
-  wbSoftDeleteReceipt: "已软删除 {count} 条会话（可逆）{restarted}。", wbPurgeReceipt: "已彻底删除 {count} 条会话（删除正文 {bodies} 份，安全备份 {backup}）{restarted}。", wbMergeReceipt: "已归并 {moved} 条会话到 {cwd}（正文迁移 {bodies} 份）{restarted}。", wbRestarted: "，已重启客户端", wbFailureSuffix: "数据未被改动，请稍后重试。",
+  wbSoftDeleteReceipt: "已软删除 {count} 条会话（可逆）{restarted}。", wbPurgeReceipt: "已彻底删除 {count} 条会话（删除正文 {bodies} 份，安全备份 {backup}）{restarted}。", wbMergeReceipt: "已归并 {moved} 条会话到 {cwd}（正文迁移 {bodies} 份{edgeSync}）{restarted}。", wbRestarted: "，已重启客户端", wbFailureSuffix: "数据未被改动，请稍后重试。",
+  // P0-4 云端归属登记（归并后补写 edge_sync_mapping；只影响文案，不改行为）
+  wbMergeEdgeSyncWritten: "，云端已记录归属 {count} 条", wbMergeEdgeSyncKept: "，云端归属此前已记录", wbMergeEdgeSyncNotFound: "，本机未找到云端映射库：云端归属未登记", wbMergeEdgeSyncFailed: "，云端归属登记未完成（下次归并会重试）",
   wbMessagesFailure: "消息读取未完成——{reason}", wbNotifyPrefix: "WorkBuddy：",
   // 插件 tab（P27-460）
   pluginRegion: "主库插件", pluginSegmentsAria: "插件视图", pluginInstalled: "已装插件", pluginMarket: "插件市场", pluginSearch: "搜索插件", pluginRefresh: "刷新", pluginRefreshHint: "重新读取插件状态",

@@ -63,7 +63,9 @@ function wbRoutes(groups: () => unknown = () => WB_GROUPS) {
   mockRoute("get_workbuddy_library_checkup", () => ({ orphan_body_files: ["a.jsonl"], missing_body_count: 1, missing_body_samples: ["s-9"], soft_deleted_session_count: 0, foreign_dirs: [], cwd_merge_candidates: [["d--work-proj-a", "d--work-proj-a-v2"]] }));
   mockRoute("delete_workbuddy_sessions", () => ({ deleted_sessions: 1, skipped_ids: 0, tail: { restarted: true, process_count_after_restart: 1 } }));
   mockRoute("purge_workbuddy_sessions", () => ({ purged_sessions: 1, removed_body_files: 1, missing_body_files: 0, failed_body_files: [], backup_path: "C:\\backup\\wb\\purge-safety\\workbuddy-data-1", backup_scope: "purge_safety", tail: { restarted: true, process_count_after_restart: 1 } }));
-  mockRoute("merge_workbuddy_cwd_projects", () => ({ moved_sessions: 2, moved_body_files: 2, missing_body_files: 0, conflict_body_files: 0, canonical_cwd: "D:\\work\\proj-a", tail: { restarted: true, process_count_after_restart: 1 } }));
+  mockRoute("merge_workbuddy_cwd_projects", () => ({ moved_sessions: 2, moved_body_files: 2, missing_body_files: 0, conflict_body_files: 0, canonical_cwd: "D:\\work\\proj-a",
+    edge_sync: { status: "written", error_code: null, inserted: 2, kept: 0, skipped_no_owner: 0, db_path: "C:\\Users\\me\\.workbuddy\\edge-sync-mapping-v4.db" },
+    tail: { restarted: true, process_count_after_restart: 1 } }));
 }
 const argsOf = (cmd: string): any => mockCoreInvoke.mock.calls.filter((c) => c[0] === cmd).at(-1)?.[1];
 const called = (cmd: string): boolean => mockCoreInvoke.mock.calls.some((c) => c[0] === cmd);
@@ -286,7 +288,7 @@ describe("库页（WorkBuddy）：分组树 / 统计 / 过滤 / 两条删除链 
     fireEvent.click(screen.getByTestId("workbuddy-library-merge-confirm-confirm"));
     await waitFor(() => expect(argsOf("merge_workbuddy_cwd_projects")).toEqual({ canonicalCwd: "d--work-proj-a", variantCwds: ["d--work-proj-a-v2"] }));
     // 回执的项目名取后端解析后的真实 cwd（候选组给的是转义目录名，不展示给用户）。
-    await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith("已归并 2 条会话到 D:\\work\\proj-a（正文迁移 2 份），已重启客户端。"));
+    await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith("已归并 2 条会话到 D:\\work\\proj-a（正文迁移 2 份，云端已记录归属 2 条），已重启客户端。"));
   });
   it("会话消息：点本地行出行内时间线；cloud 行只读不可选", async () => {
     wbRoutes(); renderWb();

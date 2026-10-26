@@ -112,6 +112,10 @@ pub mod workbuddy_transfer;
 // 软删除/彻底删除/体检/统计/cwd 归并；cloud 红线与写前进程纪律见模块头）。
 #[cfg(feature = "sqlcipher")]
 pub mod workbuddy_library;
+// P0-4：WorkBuddy 云端归属映射（edge_sync_mapping）写入——归并/过户后
+// 补登记「会话 → convmsg:{uid}」通道，否则客户端重启后云端不认账。
+#[cfg(feature = "sqlcipher")]
+pub mod workbuddy_edge_sync;
 // P18-B2：WorkBuddy 切号实验执行器（骨架完整实现、真机执行入口锁定待
 // 统一验收——组合根无命令注册，示例执行器双重确认门禁）。
 pub mod workbuddy_switch_experiment;

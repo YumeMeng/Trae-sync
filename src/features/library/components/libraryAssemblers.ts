@@ -8,14 +8,21 @@
  */
 import type { MasterSessionEntryDto } from "../../../types/history";
 import type { WorkBuddyCwdGroupDto } from "../../../types/workbuddyLibrary";
-import { LIBRARY_TEXTS, type ArchiveRecoveryView } from "../config";
+import { LIBRARY_TEXTS, fillLibraryText, type ArchiveRecoveryView } from "../config";
 import { traeWriteGatesOf } from "../traeLibrary";
 import type { LibrarySnapshot } from "../registry";
 import { formatSessionTime } from "../relayLegs";
 import { archivedSessionsOf, liveSessionsOf, mergeSessionCountsOf, projectNameOf, unlinkedProjectIdsOf, type SessionTreeDraft } from "../sessionTree";
 import type { SessionViewerHeading } from "./SessionViewer";
 import type { LibrarySelectionResolvers } from "./useLibrarySelection";
-import type { MergeProjectView } from "./useMergeActions";
+import { mergeMasterProjects, mergeTraeCnProject, previewTraeCnProjectMerge } from "../../../platform/libraryDelete";
+import { mergeWorkBuddyCwdProjects } from "../../../platform/library";
+import { notify } from "../../../platform/notify";
+import { safeUiErrorMessage } from "../../../utils/safeUiError";
+import type { TraeCnMergePreviewDto } from "../../../types/history";
+import type { WorkBuddyMergeCwdDto } from "../../../types/workbuddyLibrary";
+import type { CnMergeOrder, CnMergePreview, CwdMergeOrder, MergeActionsInput, MergeBusy,
+  MergeProjectView, MergeRunOutcome, ProjectMergeOrder, ProjectMergePreview } from "./useMergeActions";
 import type { TraeLibraryReadResult } from "./useTraeLibrary";
 import type { WbLibraryReadResult } from "./useWbLibrary";
 import type { DeleteTargetView } from "./useLibraryDeleteActions";
@@ -151,3 +158,128 @@ export const ASSEMBLERS: Record<string, (input: AssembleInput) => Assembled> = {
     };
   },
 };
+
+// ============================================================================
+// 归并动作纯工厂（FIX-BUDGET-1b）：三条链（TRAE 项目 / Trae CN / WB cwd）从
+// useMergeActions 抽出到这里。本层零 React 调用——只做「下单 → 执行 → 回执 / 通知 /
+// 重读」；忙碌位、进度订阅与返回值拼装留在 useMergeActions 的 hook 壳里。
+// 为什么并入本文件而不是新增文件：src/features/library 已有 36 文件（基线幅度 36，
+// 零余量），新增任何文件都会让 feature-dir-budget 判新增；本文件非 hook 命名，
+// 不受 hook 150 行预算约束，且本来就是归并派生（mergeCandidates / cwdCandidate）的家。
+// ============================================================================
+/** 工厂共用依赖：入参 ref（取最新值）+ 忙碌位（防连点唯一真源）+ 写后重读 + 体检旁路。 */
+export interface MergeActionDeps {
+  readonly latest: { readonly current: MergeActionsInput };
+  readonly busy: { readonly current: MergeBusy };
+  readonly mark: (patch: Partial<MergeBusy>) => void;
+  readonly reload: () => Promise<boolean>;
+  readonly reloadCheckup: () => Promise<void>;
+}
+/** CN 归并额外要进度链起收：代次票与进度文案由 hook 壳持有，工厂只借起收两个动作。 */
+export interface CnMergeActionDeps extends MergeActionDeps {
+  readonly begin: (libraryId: string) => void;
+  readonly end: () => void;
+}
+const NO_RUN: MergeRunOutcome = { ok: false, moved: 0 }; // moved 取后端回执，不用视图计数冒充
+const MASTER_MERGE_TEST_ID = "merge-confirm", CN_MERGE_TEST_ID = "trae-cn-merge-confirm", UNNAMED_PROJECT = "未命名项目";
+/**
+ * P0-4：云端归属登记结果的一句话后缀（只改文案，不改行为）。
+ * written 且新增 0 条 = 早已登记（幂等重复归并）；db_not_found / failed 如实说明
+ * 云端未登记——不把「没写成功」说成成功。
+ */
+function edgeSyncSuffix(edgeSync: WorkBuddyMergeCwdDto["edge_sync"]): string {
+  if (edgeSync.status === "written") {
+    return edgeSync.inserted > 0
+      ? fillLibraryText(LIBRARY_TEXTS.wbMergeEdgeSyncWritten, { count: edgeSync.inserted })
+      : LIBRARY_TEXTS.wbMergeEdgeSyncKept;
+  }
+  if (edgeSync.status === "db_not_found") return LIBRARY_TEXTS.wbMergeEdgeSyncNotFound;
+  if (edgeSync.status === "failed") return LIBRARY_TEXTS.wbMergeEdgeSyncFailed;
+  return "";
+}
+/** TRAE 项目归并（master-remap）：候选 → 选保留目标 → 单事务改挂 + 空壳清理（旧 L1069-1103）。 */
+export function createProjectMergeActions(deps: MergeActionDeps) {
+  const previewProjectMerge = (projects: readonly MergeProjectView[]): ProjectMergePreview | null => {
+    if (projects.length < 2) return null; // 少于两个项目没有合并意义（旧 L1071）
+    return { testId: MASTER_MERGE_TEST_ID, title: fillLibraryText(LIBRARY_TEXTS.mergeTitle, { count: projects.length }),
+      body: fillLibraryText(LIBRARY_TEXTS.mergeBody, { moved: projects.reduce((sum, item) => sum + item.sessionCount, 0) }),
+      confirmLabel: LIBRARY_TEXTS.mergeConfirm, busyLabel: LIBRARY_TEXTS.mergeBusy, candidates: projects };
+  };
+  const chooseProjectMergeTarget = (preview: ProjectMergePreview | null, targetProjectId: string, libraryId: string): ProjectMergeOrder | null => {
+    if (preview === null) return null;
+    const target = preview.candidates.find((item) => item.projectId === targetProjectId);
+    const sources = preview.candidates.filter((item) => item.projectId !== targetProjectId);
+    if (target === undefined || sources.length === 0) return null; // 目标不在候选内 / 无源：不许凭空下单
+    return { libraryId, targetProjectId, targetName: target.name.trim() || UNNAMED_PROJECT, sourceProjectIds: sources.map((item) => item.projectId),
+      movedSessions: sources.reduce((sum, item) => sum + item.sessionCount, 0) };
+  };
+  const runProjectMerge = async (order: ProjectMergeOrder | null): Promise<MergeRunOutcome> => {
+    if (order === null || deps.busy.current.project || deps.busy.current.traeCn) return NO_RUN;
+    deps.mark({ project: true });
+    try {
+      const receipt = await mergeMasterProjects({ sourceProjectIds: order.sourceProjectIds, targetProjectId: order.targetProjectId, libraryId: order.libraryId });
+      // 回执只用数量与动作结果表述（界面表达纪律）。
+      notify.success(fillLibraryText(LIBRARY_TEXTS.mergeReceipt, { moved: receipt.moved_sessions, target: order.targetName, removed: receipt.removed_projects }));
+      if (!(await deps.reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
+      return { ok: true, moved: receipt.moved_sessions };
+    } catch (reason: unknown) { notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.actionFailure)); return NO_RUN; } // 失败不清数据
+    finally { deps.mark({ project: false }); }
+  };
+  return { previewProjectMerge, chooseProjectMergeTarget, runProjectMerge };
+}
+/** Trae CN 归并（只读库唯一写，ADR-0033）：规模预览 → 单次确认 → 备份先行 + 单事务（旧 L1117-1184）。 */
+export function createCnMergeActions(deps: CnMergeActionDeps) {
+  const openCnMergePreview = async (project: { readonly projectId: string; readonly name: string }, libraryId: string): Promise<CnMergePreview | null> => {
+    try {
+      const preview: TraeCnMergePreviewDto = await previewTraeCnProjectMerge({ projectId: project.projectId, libraryId });
+      const projectName = project.name.trim() || UNNAMED_PROJECT, totals = { sessions: preview.total_sessions, messages: preview.total_messages };
+      return { projectId: project.projectId, projectName, testId: CN_MERGE_TEST_ID, title: fillLibraryText(LIBRARY_TEXTS.cnMergeTitle, { project: projectName }),
+        body: fillLibraryText(LIBRARY_TEXTS.cnMergeBody, { ...totals, target: preview.target_account_name }),
+        confirmLabel: LIBRARY_TEXTS.cnMergeConfirm, busyLabel: LIBRARY_TEXTS.cnMergeBusy,
+        rows: preview.sources.map((source) => ({ userId: source.user_id, name: source.account_name?.trim() || LIBRARY_TEXTS.unregisteredAccount,
+          meta: fillLibraryText(LIBRARY_TEXTS.cnMergeItemSuffix, { sessions: source.session_count, messages: source.message_count }) })),
+        targetNote: preview.target_exists ? fillLibraryText(LIBRARY_TEXTS.cnMergeTargetNote, { count: preview.target_session_count }) : null,
+        totalSessions: preview.total_sessions, totalMessages: preview.total_messages };
+    } catch (reason: unknown) { notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.mergePreviewFailure)); return null; } // 不弹确认层
+  };
+  const runCnMerge = async (order: CnMergeOrder | null): Promise<MergeRunOutcome> => {
+    if (order === null || deps.busy.current.traeCn || deps.busy.current.project) return NO_RUN;
+    deps.mark({ traeCn: true });
+    deps.begin(order.libraryId); // 首个阶段事件到达前用确认层忙碌句，不空窗
+    try {
+      const receipt = await mergeTraeCnProject({ projectId: order.projectId, libraryId: order.libraryId });
+      notify.success(fillLibraryText(LIBRARY_TEXTS.cnMergeReceipt, { moved: receipt.switched_sessions, messages: receipt.moved_messages })
+        + (receipt.removed_mirror_rows > 0 ? fillLibraryText(LIBRARY_TEXTS.cnMergeReceiptCleanup, { removed: receipt.removed_mirror_rows }) : "。"));
+      if (!(await deps.reload())) notify.warning(LIBRARY_TEXTS.mergeRefreshFailed);
+      return { ok: true, moved: receipt.switched_sessions };
+    } catch (reason: unknown) { notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.cnMergeFailure)); return NO_RUN; } // 数据保持操作前状态
+    finally { deps.end(); deps.mark({ traeCn: false }); }
+  };
+  return { openCnMergePreview, runCnMerge };
+}
+/** WB cwd 归并（canonical 吸收 variants；正文迁移与关→写→重启由后端承担；旧 WB162-177 / WB521-537）。 */
+export function createCwdMergeActions(deps: MergeActionDeps) {
+  const previewCwdMerge = (candidate: readonly string[] | null): CwdMergeOrder | null => {
+    if (candidate === null || candidate.length < 2 || candidate[0].trim() === "") return null; // 单目录无变体可归并
+    const canonical = candidate[0], variants = candidate.slice(1);
+    return { canonical, variants, testId: LIBRARY_TEXTS.wbMergeConfirmTestId, title: LIBRARY_TEXTS.wbMergeConfirmTitle,
+      confirmLabel: LIBRARY_TEXTS.wbMergeConfirm, busyLabel: LIBRARY_TEXTS.wbMergeConfirmBusy,
+      lines: [fillLibraryText(LIBRARY_TEXTS.wbMergeConfirmLine1, { count: variants.length, cwd: canonical, variants: variants.join("、") }),
+        LIBRARY_TEXTS.wbMergeConfirmLine2, LIBRARY_TEXTS.wbMergeConfirmLine3] };
+  };
+  const runCwdMerge = async (order: CwdMergeOrder | null): Promise<MergeRunOutcome> => {
+    if (order === null || deps.busy.current.cwd) return NO_RUN;
+    deps.mark({ cwd: true });
+    try {
+      const receipt = await mergeWorkBuddyCwdProjects(order.canonical, order.variants);
+      notify.success(fillLibraryText(LIBRARY_TEXTS.wbMergeReceipt, { moved: receipt.moved_sessions, cwd: receipt.canonical_cwd,
+        bodies: receipt.moved_body_files, edgeSync: edgeSyncSuffix(receipt.edge_sync),
+        restarted: receipt.tail.restarted ? LIBRARY_TEXTS.wbRestarted : "" }));
+      if (!(await deps.reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
+      await deps.reloadCheckup(); // 归并改了正文目录位置：列表重读之后再跑体检（旧 WB171）
+      return { ok: true, moved: receipt.moved_sessions };
+    } catch (reason: unknown) { notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.wbFailureSuffix)); return NO_RUN; } // 数据未被改动
+    finally { deps.mark({ cwd: false }); }
+  };
+  return { previewCwdMerge, runCwdMerge };
+}

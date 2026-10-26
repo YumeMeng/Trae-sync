@@ -104,6 +104,24 @@ export interface WorkBuddyPurgeDto {
   readonly tail: WorkBuddyLibraryWriteTailDto;
 }
 
+/**
+ * 云端归属登记回执（归并后补写 edge_sync_mapping 的结果）。
+ * status：written = 已登记；db_not_found = 本机没有云端映射库（只在本地生效）；
+ * failed = 登记未完成（error_code 为稳定错误码，界面只用来选文案）。
+ */
+export interface WorkBuddyEdgeSyncMappingDto {
+  readonly status: "written" | "db_not_found" | "failed" | "not_attempted";
+  readonly error_code: string | null;
+  /** 本次新登记的会话数。 */
+  readonly inserted: number;
+  /** 早已登记、本次未改写的会话数。 */
+  readonly kept: number;
+  /** 归属账号为空（共享会话）而跳过的会话数。 */
+  readonly skipped_no_owner: number;
+  /** 实际写入的映射库路径（未找到/未尝试为空串；界面不展示）。 */
+  readonly db_path: string;
+}
+
 /** cwd 归并回执（单次确认；canonical 吸收 variants）。 */
 export interface WorkBuddyMergeCwdDto {
   readonly moved_sessions: number;
@@ -112,5 +130,7 @@ export interface WorkBuddyMergeCwdDto {
   readonly conflict_body_files: number;
   /** 后端解析后的真实规范 cwd（入参可能是转义目录名，回执用它做展示名）。 */
   readonly canonical_cwd: string;
+  /** 云端归属登记结果（归并后补写 edge_sync_mapping）。 */
+  readonly edge_sync: WorkBuddyEdgeSyncMappingDto;
   readonly tail: WorkBuddyLibraryWriteTailDto;
 }

@@ -684,6 +684,78 @@ pub fn purge_sessions(
 
 // ===== cwd 归并（同 cwd 不同转义形态归并到规范 cwd；矩阵 #71） =====
 
+/// 云端归属登记状态（P0-4；序列化为稳定小写下划线码）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeSyncMappingStatus {
+    /// 已登记（含「全部行已存在」的幂等重复归并——0 新增也是成功）。
+    Written,
+    /// 数据目录内没有含 `edge_sync_mapping` 表的映射库：跳过并记录（未初始化）。
+    DbNotFound,
+    /// 映射库/表结构不符或写入失败：跳过并记录稳定错误码（不静默成功）。
+    Failed,
+    /// 未尝试（测试用「修复前实现副本」专用；生产路径不会出现）。
+    NotAttempted,
+}
+
+impl EdgeSyncMappingStatus {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Written => "written",
+            Self::DbNotFound => "db_not_found",
+            Self::Failed => "failed",
+            Self::NotAttempted => "not_attempted",
+        }
+    }
+}
+
+/// 归并后的云端归属登记回执（P0-4；字段与参考实现写入语义一一对应）。
+///
+/// 说明：`edge_sync_mapping` 表**没有 cwd 列**——云端归属是「会话 → 账号通道」
+/// 的登记，cwd 收敛只是本地项目维度。因此归并后的登记 = 为被改挂的 local
+/// 会话补齐 `convmsg:{归属账号}` 行；已有行（切号/过户遗留）一律不改写。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeSyncMappingReport {
+    /// 登记状态（written / db_not_found / failed / not_attempted）。
+    pub status: EdgeSyncMappingStatus,
+    /// 失败时的稳定错误码（成功/跳过时为 None）。
+    pub error_code: Option<String>,
+    /// 本次新插入的登记行数。
+    pub inserted: usize,
+    /// 已存在登记行、按纪律未改写的行数（幂等证据）。
+    pub kept: usize,
+    /// 归属账号为空（共享会话）而跳过的行数。
+    pub skipped_no_owner: usize,
+    /// 实际写入的映射库路径（未找到/未尝试为空串）。
+    pub db_path: String,
+}
+
+impl EdgeSyncMappingReport {
+    /// 已登记回执。
+    fn written(inserted: usize, kept: usize, skipped_no_owner: usize, db_path: String) -> Self {
+        Self {
+            status: EdgeSyncMappingStatus::Written,
+            error_code: None,
+            inserted,
+            kept,
+            skipped_no_owner,
+            db_path,
+        }
+    }
+
+    /// 未登记回执（跳过并记录：状态 + 可选错误码）。
+    fn not_written(status: EdgeSyncMappingStatus, error_code: Option<String>) -> Self {
+        Self {
+            status,
+            error_code,
+            inserted: 0,
+            kept: 0,
+            skipped_no_owner: 0,
+            db_path: String::new(),
+        }
+    }
+}
+
 /// cwd 归并回执。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeCwdOutcome {
@@ -698,6 +770,9 @@ pub struct MergeCwdOutcome {
     /// **解析后的真实规范 cwd**（P0-1：入参可能是转义目录名，回执只给真实路径，
     /// 前端据此展示，不把转义名当项目名）。
     pub canonical_cwd: String,
+    /// **云端归属登记结果**（P0-4）：归并后在 `edge-sync-mapping*.db` 补登记
+    /// `convmsg:{uid}` 通道；库/表不可用时如实带状态，绝不静默成功。
+    pub edge_sync: EdgeSyncMappingReport,
 }
 
 /// 归并入参解析结果（P0-1）：入参可能是体检候选里的**转义目录名**，也可能是
@@ -792,15 +867,17 @@ pub fn merge_cwd_projects(
         resolve_merge_targets(&conn, canonical_input, variant_inputs)?;
     let canonical_cwd = canonical_cwd.as_str();
     let variant_cwds = variant_cwds.as_slice();
-    let affected: Vec<(String, String)> = run_archive_transaction(
+    // P0-4：affected 带上归属账号（user_id）——归并后要给每个被改挂的
+    // local 会话补登记云端通道 `convmsg:{uid}`（edge_sync_mapping）。
+    let affected: Vec<(String, String, String)> = run_archive_transaction(
         &conn,
         || WorkBuddyLibraryError::WriteFailed,
-        |tx| -> Result<Vec<(String, String)>, WorkBuddyLibraryError> {
+        |tx| -> Result<Vec<(String, String, String)>, WorkBuddyLibraryError> {
             // 归属重校验（cwd 维度）：只动 local 行（cloud 红线不碰）；
             // 软删行一并归并（与 TRAE merge 含归档/软删语义一致）。
             let transport_param = variant_cwds.len() + 1;
             let sql = format!(
-                "SELECT id, cwd FROM sessions WHERE cwd IN ({}) \
+                "SELECT id, cwd, user_id FROM sessions WHERE cwd IN ({}) \
                  AND transport = ?{transport_param}",
                 numbered_placeholders(variant_cwds.len(), 1)
             );
@@ -813,9 +890,13 @@ pub fn merge_cwd_projects(
             let mut stmt = tx
                 .prepare(&sql)
                 .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
-            let affected: Vec<(String, String)> = stmt
+            let affected: Vec<(String, String, String)> = stmt
                 .query_map(rusqlite::params_from_iter(params.iter()), |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
                 })
                 .map_err(|_| WorkBuddyLibraryError::WriteFailed)?
                 .collect::<Result<Vec<_>, _>>()
@@ -871,7 +952,7 @@ pub fn merge_cwd_projects(
     let mut moved_files = 0usize;
     let mut missing_files = 0usize;
     let mut conflicts = Vec::new();
-    for (session_id, old_cwd) in &affected {
+    for (session_id, old_cwd, _owner) in &affected {
         let source = projects_root
             .join(escape_cwd_dir(old_cwd))
             .join(format!("{session_id}.jsonl"));
@@ -899,13 +980,72 @@ pub fn merge_cwd_projects(
             Err(_) => conflicts.push(session_id.clone()),
         }
     }
+    // P0-4：云端归属登记（提交后、客户端仍处关停窗口内——组合根编排保证）。
+    // 只补缺失行，已有行不改写；库/表不可用时如实带回状态，不静默成功。
+    let edge_sync = write_edge_sync_mappings(data_root, &affected);
     Ok(MergeCwdOutcome {
         moved_sessions: affected.len(),
         moved_body_files: moved_files,
         missing_body_files: missing_files,
         conflict_body_files: conflicts,
         canonical_cwd: canonical_cwd.to_string(),
+        edge_sync,
     })
+}
+
+/// P0-4：为归并涉及的 local 会话补登记云端归属通道（`edge_sync_mapping`）。
+///
+/// 纪律：失败/未找到一律转成**可呈现的状态**（`db_not_found` / `failed` +
+/// 稳定错误码）随回执返回，并打到 stderr 供排查；绝不把「没写成功」报成成功。
+/// 归并本身的库事务已提交——映射登记失败不回滚归并（幂等：重跑归并即重试）。
+fn write_edge_sync_mappings(
+    data_root: &Path,
+    affected: &[(String, String, String)],
+) -> EdgeSyncMappingReport {
+    let Some(db) = crate::workbuddy_edge_sync::discover_edge_sync_db(data_root) else {
+        eprintln!(
+            "[wb-edge-sync] 未找到含 edge_sync_mapping 表的映射库（数据根 {}）：跳过云端归属登记",
+            data_root.display()
+        );
+        return EdgeSyncMappingReport::not_written(EdgeSyncMappingStatus::DbNotFound, None);
+    };
+    let sessions: Vec<crate::workbuddy_edge_sync::EdgeSyncSession> = affected
+        .iter()
+        .map(|(session_id, _cwd, owner)| crate::workbuddy_edge_sync::EdgeSyncSession {
+            session_id: session_id.clone(),
+            user_id: owner.clone(),
+        })
+        .collect();
+    let now = (crate::workbuddy_credential::unix_ms_now() / 1000) as i64;
+    match crate::workbuddy_edge_sync::register_edge_sync_mappings(&db, &sessions, now) {
+        Ok(outcome) => {
+            if outcome.inserted > 0 {
+                eprintln!(
+                    "[wb-edge-sync] 已补登记 {} 条云端归属（{}），已有 {} 条未改写",
+                    outcome.inserted,
+                    db.display(),
+                    outcome.kept
+                );
+            }
+            EdgeSyncMappingReport::written(
+                outcome.inserted,
+                outcome.kept,
+                outcome.skipped_no_owner,
+                outcome.db_path,
+            )
+        }
+        Err(error) => {
+            eprintln!(
+                "[wb-edge-sync] 云端归属登记失败（{}）：{}",
+                db.display(),
+                error.code()
+            );
+            EdgeSyncMappingReport::not_written(
+                EdgeSyncMappingStatus::Failed,
+                Some(error.code().to_string()),
+            )
+        }
+    }
 }
 
 /// 两个路径是否指向同一实体（NTFS 大小写不敏感场景：同目录不同写法）。
@@ -1419,6 +1559,11 @@ mod tests {
             missing_body_files: 0,
             conflict_body_files: Vec::new(),
             canonical_cwd: canonical_cwd.to_string(),
+            // 修复前副本：没有云端归属登记这一步（P0-4 对照基准）。
+            edge_sync: EdgeSyncMappingReport::not_written(
+                EdgeSyncMappingStatus::NotAttempted,
+                None,
+            ),
         })
     }
 
@@ -1605,6 +1750,172 @@ mod tests {
         assert_eq!(
             merge_cwd_projects(temp.path(), " ", &["D:/x".to_string()]).unwrap_err(),
             WorkBuddyLibraryError::MergeInvalid
+        );
+    }
+
+    // ---- cwd 归并：云端归属登记（P0-4） ----
+
+    /// 造真机同构映射库（列/约束/唯一索引逐字对齐 `edge-sync-mapping-v4.db`）。
+    fn fixture_edge_db(dir: &Path, name: &str) -> PathBuf {
+        let db = dir.join(name);
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE edge_sync_mapping (
+                session_id TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                msg_channel TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (session_id)
+            );
+            CREATE UNIQUE INDEX idx_edge_sync_mapping_conv ON edge_sync_mapping(conversation_id);",
+        )
+        .unwrap();
+        db
+    }
+
+    fn edge_rows(db: &Path) -> Vec<(String, String, String)> {
+        let conn = Connection::open(db).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT session_id, conversation_id, msg_channel FROM edge_sync_mapping                  ORDER BY session_id",
+            )
+            .unwrap();
+        stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+
+    /// 归并后：被改挂的 local 会话在 edge_sync_mapping 里有登记行，且指向其
+    /// 归属账号通道；cloud 行不登记。
+    #[test]
+    fn merge_writes_edge_sync_mapping_for_moved_sessions() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/work/Trae-sync", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/work/trae-sync", "local", None, 11);
+            insert_session(&conn, "b1", UID_B, "D:/work/trae-sync", "local", None, 12);
+            insert_session(&conn, "c1", UID_A, "D:/work/trae-sync", "cloud", None, 13);
+        }
+        let edge_db = fixture_edge_db(temp.path(), "edge-sync-mapping-v4.db");
+        let outcome = merge_cwd_projects(
+            temp.path(),
+            "D:/work/Trae-sync",
+            &["D:/work/trae-sync".to_string()],
+        )
+        .unwrap();
+        assert_eq!(outcome.moved_sessions, 2, "a2 + b1 改挂");
+        assert_eq!(outcome.edge_sync.status, EdgeSyncMappingStatus::Written);
+        assert_eq!(outcome.edge_sync.inserted, 2, "两个被改挂的 local 会话各登记一行");
+        assert_eq!(outcome.edge_sync.kept, 0);
+        assert_eq!(outcome.edge_sync.error_code, None);
+        assert_eq!(outcome.edge_sync.db_path, edge_db.to_string_lossy());
+        assert_eq!(
+            edge_rows(&edge_db),
+            vec![
+                ("a2".to_string(), "a2".to_string(), format!("convmsg:{UID_A}")),
+                ("b1".to_string(), "b1".to_string(), format!("convmsg:{UID_B}")),
+            ],
+            "通道 = 会话自身归属账号（cwd 归并不改归属）；cloud 行 c1 不登记"
+        );
+        // 登记行指向的会话 cwd 已是 canonical（云端认账的前提）。
+        let conn = Connection::open(&db_path(temp.path())).unwrap();
+        for (session_id, _, _) in edge_rows(&edge_db) {
+            let cwd: String = conn
+                .query_row("SELECT cwd FROM sessions WHERE id = ?1", [&session_id], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(cwd, "D:/work/Trae-sync", "登记行对应的会话已挂在 canonical cwd");
+        }
+    }
+
+    /// 幂等：已有登记行不改写；第二次归并（另一变体）只补新增，行数不重复。
+    #[test]
+    fn merge_edge_sync_mapping_is_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/w", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/w-v1", "local", None, 11);
+            insert_session(&conn, "a3", UID_A, "D:/w-v2", "local", None, 12);
+        }
+        let edge_db = fixture_edge_db(temp.path(), "edge-sync-mapping.db");
+        // 预置 a2 的登记行（模拟 daemon/切号早已登记，通道与当前 uid 不同）。
+        {
+            let conn = Connection::open(&edge_db).unwrap();
+            conn.execute(
+                "INSERT INTO edge_sync_mapping (session_id, conversation_id, msg_channel, created_at)                  VALUES ('a2', 'a2', 'convmsg:legacy-channel', 5)",
+                [],
+            )
+            .unwrap();
+        }
+        let first = merge_cwd_projects(temp.path(), "D:/w", &["D:/w-v1".to_string()]).unwrap();
+        assert_eq!(first.edge_sync.inserted, 0, "a2 已有登记：不新增");
+        assert_eq!(first.edge_sync.kept, 1, "已有行计入 kept");
+        assert_eq!(edge_rows(&edge_db).len(), 1);
+        // 第二次归并另一变体：只补 a3，已有 a2 仍不改写。
+        let second = merge_cwd_projects(temp.path(), "D:/w", &["D:/w-v2".to_string()]).unwrap();
+        assert_eq!(second.edge_sync.inserted, 1);
+        assert_eq!(second.edge_sync.kept, 0);
+        let rows = edge_rows(&edge_db);
+        assert_eq!(rows.len(), 2, "两轮归并后无重复行（每会话至多一行）");
+        assert_eq!(
+            rows[0],
+            ("a2".to_string(), "a2".to_string(), "convmsg:legacy-channel".to_string()),
+            "已存在通道保留原样"
+        );
+        assert_eq!(rows[1].2, format!("convmsg:{UID_A}"));
+    }
+
+    /// 映射库缺失：归并照常提交，回执如实报 db_not_found（不静默成功）。
+    #[test]
+    fn merge_without_edge_db_reports_not_found_but_merges() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/w", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/w-v1", "local", None, 11);
+        }
+        let outcome = merge_cwd_projects(temp.path(), "D:/w", &["D:/w-v1".to_string()]).unwrap();
+        assert_eq!(outcome.moved_sessions, 1, "库归并不依赖映射库");
+        assert_eq!(outcome.edge_sync.status, EdgeSyncMappingStatus::DbNotFound);
+        assert_eq!(outcome.edge_sync.inserted, 0);
+        assert_eq!(outcome.edge_sync.db_path, "");
+    }
+
+    /// 映射表结构不符：回执如实带 failed + 稳定错误码，归并结果不回滚。
+    #[test]
+    fn merge_with_drifted_edge_schema_reports_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "a1", UID_A, "D:/w", "local", None, 10);
+            insert_session(&conn, "a2", UID_A, "D:/w-v1", "local", None, 11);
+        }
+        // 缺 created_at 列：探测仍能识别表名（入选），写入时明确 SchemaInvalid。
+        let edge_db = temp.path().join("edge-sync-mapping.db");
+        {
+            let conn = Connection::open(&edge_db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE edge_sync_mapping (session_id TEXT, conversation_id TEXT, msg_channel TEXT);",
+            )
+            .unwrap();
+        }
+        let outcome = merge_cwd_projects(temp.path(), "D:/w", &["D:/w-v1".to_string()]).unwrap();
+        assert_eq!(outcome.moved_sessions, 1);
+        assert_eq!(outcome.edge_sync.status, EdgeSyncMappingStatus::Failed);
+        assert_eq!(
+            outcome.edge_sync.error_code.as_deref(),
+            Some("edge_sync_mapping_schema_invalid")
+        );
+        assert_eq!(
+            EdgeSyncMappingStatus::Failed.code(),
+            "failed",
+            "序列化码稳定（前端据此文案）"
         );
     }
 

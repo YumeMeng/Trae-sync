@@ -76,6 +76,9 @@ pub struct WorkBuddyMergeCwdDto {
     pub conflict_body_files: Vec<String>,
     /// 解析后的真实规范 cwd（P0-1：入参可能是转义目录名，回执只给真实路径）。
     pub canonical_cwd: String,
+    /// 云端归属登记回执（P0-4）：归并后补写 edge_sync_mapping 的结果；
+    /// 库/表不可用时 status 如实为 db_not_found / failed（前端据此文案）。
+    pub edge_sync: traesync_infrastructure::workbuddy_library::EdgeSyncMappingReport,
     pub tail: WorkBuddyLibraryWriteTail,
 }
 
@@ -351,6 +354,32 @@ pub(crate) async fn purge_workbuddy_sessions(
     .await
 }
 
+/// cwd 归并主体（P0-4 可注入版，离线单测口径）。
+///
+/// 纪律：库改写与云端归属登记（edge_sync_mapping）都在
+/// run_with_client_stopped_using 的**关停窗口内**完成——映射库同样被
+/// daemon 持有，活库写入会与客户端抢锁并产生撕裂快照。
+pub(crate) fn merge_workbuddy_cwd_projects_inner(
+    ops: &ClientStopOps<'_>,
+    data_root: &std::path::Path,
+    canonical_cwd: &str,
+    variant_cwds: &[String],
+) -> Result<WorkBuddyMergeCwdDto, String> {
+    let (outcome, tail) = run_with_client_stopped_using(ops, || {
+        merge_cwd_projects(data_root, canonical_cwd, variant_cwds)
+            .map_err(|error| error.code().to_string())
+    })?;
+    Ok(WorkBuddyMergeCwdDto {
+        moved_sessions: outcome.moved_sessions,
+        moved_body_files: outcome.moved_body_files,
+        missing_body_files: outcome.missing_body_files,
+        conflict_body_files: outcome.conflict_body_files,
+        canonical_cwd: outcome.canonical_cwd,
+        edge_sync: outcome.edge_sync,
+        tail,
+    })
+}
+
 /// WB cwd 归并（**单次确认入口**；多 cwd 变体会话合并到规范 cwd）。
 #[tauri::command]
 pub(crate) async fn merge_workbuddy_cwd_projects(
@@ -362,18 +391,12 @@ pub(crate) async fn merge_workbuddy_cwd_projects(
     run_blocking("workbuddy_library_merge_join_failed", move || {
         let data_root =
             default_data_root().ok_or("workbuddy_data_root_unavailable".to_string())?;
-        let (outcome, tail) = run_with_client_stopped(|| {
-            merge_cwd_projects(&data_root, &canonical_cwd, &variant_cwds)
-                .map_err(|error| error.code().to_string())
-        })?;
-        Ok(WorkBuddyMergeCwdDto {
-            moved_sessions: outcome.moved_sessions,
-            moved_body_files: outcome.moved_body_files,
-            missing_body_files: outcome.missing_body_files,
-            conflict_body_files: outcome.conflict_body_files,
-            canonical_cwd: outcome.canonical_cwd,
-            tail,
-        })
+        merge_workbuddy_cwd_projects_inner(
+            &ClientStopOps::real(),
+            &data_root,
+            &canonical_cwd,
+            &variant_cwds,
+        )
     })
     .await
 }
@@ -738,6 +761,193 @@ mod purge_discipline_tests {
             })
             .unwrap();
         assert_eq!(remain, 1);
+    }
+}
+
+
+// ============================================================================
+// P0-4 单测：cwd 归并的云端归属登记（edge_sync_mapping）——关停窗口内写入
+// ============================================================================
+
+#[cfg(test)]
+mod merge_edge_sync_discipline_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use traesync_infrastructure::workbuddy_transfer::{db_path, escape_cwd_dir, projects_path};
+
+    const UID_A: &str = "11e1dfbf-d66d-42d1-9d1b-d6017334f0b1";
+
+    /// 造最小 workbuddy.db（同项目两种 cwd 写法）+ 真机同构映射库。
+    fn fixture(data_root: &Path) {
+        std::fs::create_dir_all(data_root).unwrap();
+        let conn = rusqlite::Connection::open(db_path(data_root)).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                cwd TEXT,
+                user_id TEXT,
+                title TEXT,
+                created_at INTEGER,
+                updated_at INTEGER,
+                last_activity_at INTEGER,
+                deleted_at INTEGER,
+                transport TEXT
+            );",
+        )
+        .unwrap();
+        for (id, cwd) in [("s1", "D:/w"), ("s2", "D:/W-v1")] {
+            conn.execute(
+                "INSERT INTO sessions (id, cwd, user_id, title, created_at, updated_at, \
+                 last_activity_at, deleted_at, transport) \
+                 VALUES (?1, ?2, ?3, ?4, 1000, 1000, 1000, NULL, 'local')",
+                rusqlite::params![id, cwd, UID_A, format!("title-{id}")],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let body_dir = projects_path(data_root).join(escape_cwd_dir("D:/w"));
+        std::fs::create_dir_all(&body_dir).unwrap();
+        std::fs::write(body_dir.join("s1.jsonl"), b"{}").unwrap();
+        // 映射库（真机同构：NOT NULL 约束 + conversation_id 唯一索引）。
+        let edge = rusqlite::Connection::open(data_root.join("edge-sync-mapping-v4.db")).unwrap();
+        edge.execute_batch(
+            "CREATE TABLE edge_sync_mapping (
+                session_id TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                msg_channel TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (session_id)
+            );
+            CREATE UNIQUE INDEX idx_edge_sync_mapping_conv ON edge_sync_mapping(conversation_id);",
+        )
+        .unwrap();
+    }
+
+    fn edge_rows(data_root: &Path) -> Vec<(String, String)> {
+        let conn = rusqlite::Connection::open(data_root.join("edge-sync-mapping-v4.db")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT session_id, msg_channel FROM edge_sync_mapping ORDER BY session_id")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// 进程 spy（记录调用序列；关停后置 stopped 标记）。
+    struct Spy {
+        log: RefCell<Vec<&'static str>>,
+        stopped: RefCell<bool>,
+        close_ok: bool,
+    }
+
+    fn ops_for(spy: &Spy) -> ClientStopOps<'_> {
+        ClientStopOps {
+            observe: Box::new(|| {
+                if *spy.stopped.borrow() {
+                    ClientProcessState::NotRunning
+                } else {
+                    ClientProcessState::Running
+                }
+            }),
+            close: Box::new(|| {
+                spy.log.borrow_mut().push("close");
+                if spy.close_ok {
+                    *spy.stopped.borrow_mut() = true;
+                    true
+                } else {
+                    false
+                }
+            }),
+            discover: Box::new(|| None),
+            start: Box::new(|_exe: &Path| {
+                spy.log.borrow_mut().push("start");
+                false
+            }),
+            count: Box::new(|| None),
+            restart_settle: Duration::ZERO,
+            on_write_start: Some(Box::new(|| {
+                spy.log.borrow_mut().push("write_start");
+            })),
+        }
+    }
+
+    /// 顺序证据：关停 → 写窗口（库归并 + 云端归属登记都在窗口内）；
+    /// 归并后映射行存在且通道 = 归属账号，库内 cwd 已收敛到 canonical。
+    #[test]
+    fn merge_registers_cloud_mapping_after_client_stopped() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_root: PathBuf = temp.path().join(".workbuddy");
+        fixture(&data_root);
+        let spy = Spy {
+            log: RefCell::new(Vec::new()),
+            stopped: RefCell::new(false),
+            close_ok: true,
+        };
+        let stopped_at_write = RefCell::new(false);
+        let mut ops = ops_for(&spy);
+        ops.on_write_start = Some(Box::new(|| {
+            spy.log.borrow_mut().push("write_start");
+            stopped_at_write
+                .borrow_mut()
+                .clone_from(&*spy.stopped.borrow());
+        }));
+        let dto = merge_workbuddy_cwd_projects_inner(
+            &ops,
+            &data_root,
+            "D:/w",
+            &["D:/W-v1".to_string()],
+        )
+        .unwrap();
+        assert_eq!(*spy.log.borrow(), vec!["close", "write_start"], "关停先于写窗口");
+        assert!(*stopped_at_write.borrow(), "归并/登记开始时客户端已停止");
+        assert_eq!(dto.moved_sessions, 1);
+        assert_eq!(
+            dto.edge_sync.status,
+            traesync_infrastructure::workbuddy_library::EdgeSyncMappingStatus::Written,
+            "云端归属登记成功"
+        );
+        assert_eq!(dto.edge_sync.inserted, 1);
+        assert_eq!(
+            edge_rows(&data_root),
+            vec![("s2".to_string(), format!("convmsg:{UID_A}"))],
+            "映射行存在且指向 canonical 会话的归属账号"
+        );
+        // 归并结果：库内 cwd 收敛（云端认账的前提）。
+        let conn = rusqlite::Connection::open(db_path(&data_root)).unwrap();
+        let cwd: String = conn
+            .query_row("SELECT cwd FROM sessions WHERE id = 's2'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(cwd, "D:/w");
+    }
+
+    /// 关停失败：不进入写窗口，库与映射库零改动（不产生半套登记）。
+    #[test]
+    fn merge_refuses_when_client_close_fails_and_writes_no_mapping() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_root: PathBuf = temp.path().join(".workbuddy");
+        fixture(&data_root);
+        let spy = Spy {
+            log: RefCell::new(Vec::new()),
+            stopped: RefCell::new(false),
+            close_ok: false,
+        };
+        let error = merge_workbuddy_cwd_projects_inner(
+            &ops_for(&spy),
+            &data_root,
+            "D:/w",
+            &["D:/W-v1".to_string()],
+        )
+        .unwrap_err();
+        assert_eq!(error, "wb_library_close_failed");
+        assert_eq!(*spy.log.borrow(), vec!["close"], "关停失败不进入写窗口");
+        assert!(edge_rows(&data_root).is_empty(), "映射库零改动");
+        let conn = rusqlite::Connection::open(db_path(&data_root)).unwrap();
+        let cwd: String = conn
+            .query_row("SELECT cwd FROM sessions WHERE id = 's2'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(cwd, "D:/W-v1", "库内 cwd 未被改动");
     }
 }
 
