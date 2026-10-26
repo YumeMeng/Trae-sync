@@ -325,7 +325,10 @@ export function mergeWorkBuddyCwdProjects(
 
 // ===== P19-B8 WB 备份链（be-engineer 契约：storage_root/workbuddy-backups 同域） =====
 
-/** 备份链枚举（只读；最新在前，manifest 不可读条目如实呈现）。 */
+/**
+ * 备份链枚举（只读）。顺序 = 后端 `list_workbuddy_backups` 的 stamp **升序**
+ * （最早在前），前端不重排；manifest 不可读条目如实呈现。
+ */
 export function fetchWorkBuddyBackupChain() {
   return invoke<WorkBuddyBackupChainDto>("list_workbuddy_backups");
 }
@@ -340,11 +343,15 @@ export function restoreWorkBuddyBackup(stamp: number) {
   return invoke<WorkBuddyBackupRestoreDto>("restore_workbuddy_backup", { stamp });
 }
 
-/** 删除备份条目（单次确认；confirmed 必传 true，链外 stamp 落 missing_stamps）。 */
-export function deleteWorkBuddyBackups(stamps: readonly number[]) {
+/**
+ * 删除备份条目（单次确认；链外 stamp 落 missing_stamps）。
+ * `confirmed` 由调用方传入：UI 确认层的「确认」分支传 true，未确认路径不调用
+ * 本函数——后端 `workbuddy_backup_delete_not_confirmed` 兜底因此仍然可达。
+ */
+export function deleteWorkBuddyBackups(stamps: readonly number[], confirmed: boolean) {
   return invoke<WorkBuddyBackupDeleteDto>("delete_workbuddy_backups", {
     stamps: [...stamps],
-    confirmed: true,
+    confirmed,
   });
 }
 

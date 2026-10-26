@@ -183,6 +183,15 @@ export interface CnMergeActionDeps extends MergeActionDeps {
 const NO_RUN: MergeRunOutcome = { ok: false, moved: 0 }; // moved 取后端回执，不用视图计数冒充
 const MASTER_MERGE_TEST_ID = "merge-confirm", CN_MERGE_TEST_ID = "trae-cn-merge-confirm", UNNAMED_PROJECT = "未命名项目";
 /**
+ * 冲突正文的一句话后缀：`conflict_body_files` 是**会话 ID 清单**（后端
+ * `Vec<String>`），不是数量——这里只报份数，内部 ID 不上屏（界面表达纪律）。
+ */
+function conflictSuffix(conflictBodyFiles: WorkBuddyMergeCwdDto["conflict_body_files"]): string {
+  return conflictBodyFiles.length > 0
+    ? fillLibraryText(LIBRARY_TEXTS.wbMergeConflict, { count: conflictBodyFiles.length })
+    : "";
+}
+/**
  * P0-4：云端归属登记结果的一句话后缀（只改文案，不改行为）。
  * written 且新增 0 条 = 早已登记（幂等重复归并）；db_not_found / failed 如实说明
  * 云端未登记——不把「没写成功」说成成功。
@@ -273,7 +282,8 @@ export function createCwdMergeActions(deps: MergeActionDeps) {
     try {
       const receipt = await mergeWorkBuddyCwdProjects(order.canonical, order.variants);
       notify.success(fillLibraryText(LIBRARY_TEXTS.wbMergeReceipt, { moved: receipt.moved_sessions, cwd: receipt.canonical_cwd,
-        bodies: receipt.moved_body_files, edgeSync: edgeSyncSuffix(receipt.edge_sync),
+        bodies: receipt.moved_body_files, conflicts: conflictSuffix(receipt.conflict_body_files),
+        edgeSync: edgeSyncSuffix(receipt.edge_sync),
         restarted: receipt.tail.restarted ? LIBRARY_TEXTS.wbRestarted : "" }));
       if (!(await deps.reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
       await deps.reloadCheckup(); // 归并改了正文目录位置：列表重读之后再跑体检（旧 WB171）

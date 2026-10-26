@@ -12,7 +12,10 @@ export interface WorkBuddyBackupEntryDto {
   readonly compressed_bytes: number;
 }
 
-/** 备份链（目标目录 = storage_root/workbuddy-backups，与 purge 前置同域；最新在前）。 */
+/**
+ * 备份链（目标目录 = storage_root/workbuddy-backups，与 purge 前置同域）。
+ * 条目顺序 = 后端 stamp **升序**（最早在前），前端按原序展示不重排。
+ */
 export interface WorkBuddyBackupChainDto {
   readonly backup_dir: string;
   readonly backups: readonly WorkBuddyBackupEntryDto[];

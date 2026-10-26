@@ -122,7 +122,7 @@ export function useWorkBuddySettings(active: boolean): SettingsPageData {
       setConfirm({
         ...wbDeleteConfirmText(selectedStamps.length), busy: busyBackup,
         onCancel: () => { if (!busyBackup) setConfirm(null); },
-        onConfirm: () => { setConfirm(null); runBackup(() => deleteWbBackups(selectedStamps, io)); },
+        onConfirm: () => { setConfirm(null); runBackup(() => deleteWbBackups(selectedStamps, true, io)); }, // 确认层「确认」分支：confirmed=true 显式给后端
       });
     },
     openLocation: () => undefined, // WB 固定 storage_root/workbuddy-backups（无位置变更能力）

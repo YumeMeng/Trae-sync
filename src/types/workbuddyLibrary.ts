@@ -127,7 +127,11 @@ export interface WorkBuddyMergeCwdDto {
   readonly moved_sessions: number;
   readonly moved_body_files: number;
   readonly missing_body_files: number;
-  readonly conflict_body_files: number;
+  /**
+   * 目标位置已有同名正文而放弃迁移的**会话 ID 清单**（后端
+   * `Vec<String>`；不覆盖——冲突如实报告，不是数量）。
+   */
+  readonly conflict_body_files: readonly string[];
   /** 后端解析后的真实规范 cwd（入参可能是转义目录名，回执用它做展示名）。 */
   readonly canonical_cwd: string;
   /** 云端归属登记结果（归并后补写 edge_sync_mapping）。 */

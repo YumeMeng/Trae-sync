@@ -131,10 +131,14 @@ export async function restoreWbBackup(stamp: number, io: WbIo): Promise<boolean>
   }
 }
 
-/** WB 删除所选（旧 WB L84-97：成功后清空多选并重读链）；返回值 = 是否成功。 */
-export async function deleteWbBackups(stamps: readonly number[], io: WbIo): Promise<boolean> {
+/**
+ * WB 删除所选（旧 WB L84-97：成功后清空多选并重读链）；返回值 = 是否成功。
+ * `confirmed` 由调用方（确认层的「确认」分支）给出——本函数不再替用户背书；
+ * 未经确认的路径不应调用到这里。
+ */
+export async function deleteWbBackups(stamps: readonly number[], confirmed: boolean, io: WbIo): Promise<boolean> {
   try {
-    const receipt = await deleteWorkBuddyBackups(stamps);
+    const receipt = await deleteWorkBuddyBackups(stamps, confirmed);
     notify.success(`WorkBuddy：已删除 ${receipt.deleted_stamps.length} 份备份（剩余 ${receipt.remaining} 份）。`);
     await io.reloadChain();
     return true;

@@ -158,7 +158,8 @@ describe("WB 备份链管理面（P19-B8 四例收编到合并页，P4f-7）", (
     vi.mocked(notify.error).mockClear();
   });
 
-  it("渲染：链列表（最新在前）+ 手动备份/删除/恢复入口 + 半成品条目如实标注", async () => {
+  // P1-67：链顺序 = 后端 stamp 升序（最早在前），前端不重排——旧标题「最新在前」与行为相反。
+  it("渲染：链列表（按后端 stamp 升序）+ 手动备份/删除/恢复入口 + 半成品条目如实标注", async () => {
     render(<SettingsPage active={true} productId="workbuddy" />);
 
     const chain = await screen.findByTestId("workbuddy-backup-chain");
@@ -204,7 +205,8 @@ describe("WB 备份链管理面（P19-B8 四例收编到合并页，P4f-7）", (
     });
   });
 
-  it("删除：多选 + 单次确认调用 delete（confirmed=true 由适配器承载）", async () => {
+  // P1-67（WB-AUDIT-B #5）：confirmed 不再由适配器写死——确认层「确认」分支显式传 true。
+  it("删除：多选 + 单次确认调用 delete（confirmed 由确认层传入）", async () => {
     render(<SettingsPage active={true} productId="workbuddy" />);
 
     fireEvent.click(await screen.findByTestId("workbuddy-backup-select-1760001200"));
@@ -215,5 +217,16 @@ describe("WB 备份链管理面（P19-B8 四例收编到合并页，P4f-7）", (
         ["delete_workbuddy_backups", { stamps: [1760001200], confirmed: true }],
       );
     });
+  });
+
+  // 契约：未确认（取消）路径根本不发命令——后端「未确认即拒」的兜底因此仍有意义。
+  it("删除：确认层取消则不发起 delete 命令", async () => {
+    render(<SettingsPage active={true} productId="workbuddy" />);
+
+    fireEvent.click(await screen.findByTestId("workbuddy-backup-select-1760001200"));
+    fireEvent.click(screen.getByTestId("workbuddy-backup-delete"));
+    fireEvent.click(await screen.findByTestId("workbuddy-backup-delete-confirm-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("workbuddy-backup-delete-confirm")).not.toBeInTheDocument());
+    expect(mockCoreInvoke.mock.calls.some(([cmd]) => cmd === "delete_workbuddy_backups")).toBe(false);
   });
 });

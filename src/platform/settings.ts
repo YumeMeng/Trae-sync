@@ -75,7 +75,7 @@ export {
   restoreMasterBackup,
 } from "./environment";
 
-/** WB 备份链四件套（list/create/restore/delete，delete 内含 confirmed）+ WB 自动签到三件套 + 参与集清单。 */
+/** WB 备份链四件套（list/create/restore/delete；delete 的 confirmed 由调用方传入）+ WB 自动签到三件套 + 参与集清单。 */
 export {
   fetchWorkBuddyBackupChain,
   createWorkBuddyBackup,

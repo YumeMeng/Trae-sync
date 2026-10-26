@@ -258,7 +258,9 @@ export const LIBRARY_TEXTS = {
   wbMergeConfirmTitle: "归并项目目录", wbMergeConfirmLine1: "将把以下 {count} 个变体目录的会话归并到 {cwd}（同一 cwd 的历史转义形态收敛）：{variants}。", wbMergeConfirmLine2: "归并只改写本机索引归属与正文目录位置，并补登记云端归属（不删除任何会话）。", wbMergeConfirmLine3: "执行时如客户端在运行会先关闭再重启。",
   wbMergeConfirm: "确认归并", wbMergeConfirmBusy: "归并中…", wbMergeConfirmTestId: "workbuddy-library-merge-confirm",
   // WB 回执（WB132-173；tail.restarted 追加「已重启客户端」）
-  wbSoftDeleteReceipt: "已软删除 {count} 条会话（可逆）{restarted}。", wbPurgeReceipt: "已彻底删除 {count} 条会话（删除正文 {bodies} 份，安全备份 {backup}）{restarted}。", wbMergeReceipt: "已归并 {moved} 条会话到 {cwd}（正文迁移 {bodies} 份{edgeSync}）{restarted}。", wbRestarted: "，已重启客户端", wbFailureSuffix: "数据未被改动，请稍后重试。",
+  wbSoftDeleteReceipt: "已软删除 {count} 条会话（可逆）{restarted}。", wbPurgeReceipt: "已彻底删除 {count} 条会话（删除正文 {bodies} 份，安全备份 {backup}）{restarted}。", wbMergeReceipt: "已归并 {moved} 条会话到 {cwd}（正文迁移 {bodies} 份{conflicts}{edgeSync}）{restarted}。", wbRestarted: "，已重启客户端", wbFailureSuffix: "数据未被改动，请稍后重试。",
+  // 冲突正文（后端 conflict_body_files 是会话 ID 清单）：只报份数，不把内部 ID 上屏（界面表达纪律）。
+  wbMergeConflict: "，{count} 份正文因目标位置已有同名文件未迁移",
   // P0-4 云端归属登记（归并后补写 edge_sync_mapping；只影响文案，不改行为）
   wbMergeEdgeSyncWritten: "，云端已记录归属 {count} 条", wbMergeEdgeSyncKept: "，云端归属此前已记录", wbMergeEdgeSyncNotFound: "，本机未找到云端映射库：云端归属未登记", wbMergeEdgeSyncFailed: "，云端归属登记未完成（下次归并会重试）",
   wbMessagesFailure: "消息读取未完成——{reason}", wbNotifyPrefix: "WorkBuddy：",
