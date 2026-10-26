@@ -94,8 +94,13 @@ export interface WorkBuddyPurgeDto {
   readonly removed_body_files: number;
   readonly missing_body_files: number;
   readonly failed_body_files: readonly string[];
-  /** 前置滚动备份目录（人工恢复定位）。 */
+  /**
+   * 安全备份目录（`workbuddy-backups/purge-safety/workbuddy-data-{stamp}`；
+   * 独立保留位，不参与用户备份链的滚动清理）。
+   */
   readonly backup_path: string;
+  /** 备份归属域：恒 "purge_safety"（不进入用户备份链）。 */
+  readonly backup_scope: string;
   readonly tail: WorkBuddyLibraryWriteTailDto;
 }
 

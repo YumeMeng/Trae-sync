@@ -298,8 +298,9 @@ export function deleteWorkBuddySessions(
 }
 
 /**
- * 会话彻底删除（决策 7 单独确认；备份前置 = 滚动单份，失败整单拒绝——
- * 不出现无备份的破坏性终点）。
+ * 会话彻底删除（决策 7 单独确认；纪律：先关停客户端 → 安全备份 → 删除 →
+ * 重启。安全备份落在 `workbuddy-backups/purge-safety/` 独立保留位，不动
+ * 用户手动备份链；备份失败整单拒绝——不出现无备份的破坏性终点）。
  */
 export function purgeWorkBuddySessions(
   sessionIds: readonly string[],

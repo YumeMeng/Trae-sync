@@ -245,20 +245,20 @@ export const LIBRARY_TEXTS = {
   wbBrowserTitle: "会话浏览", wbAccountFilter: "账号过滤", wbAllAccounts: "全部账号", wbAccountFallback: "WorkBuddy 账号", wbIncludeDeleted: "显示软删除会话", wbIncludeDeletedHint: "软删行可在此视图彻底删除",
   wbGroupMeta: "{sessions} 条会话 · 最近活跃 {time}", wbSessionMeta: "最近活跃 {time}", wbCloudTitle: "云端会话（只读展示，工具不碰云端）", wbOpenHint: "查看会话消息", wbCloudSelectHint: "云端会话不可删除", wbSelectHint: "加入选择", wbCloudBadge: "云端", wbCloudBadgeTitle: "云同步会话：工具只读展示，写操作红线不碰", wbSoftDeletedBadge: "已软删除", wbViewing: "查看中",
   wbMessagesTitle: "会话消息（{count} 条{bodyMissing}{skipped}）", wbBodyMissing: "；正文缺失", wbSkippedLines: "；跳过 {lines} 行未解析", wbMessagesLoading: "正在读取正文…", wbNoText: "（无文本内容）", wbNoContent: "暂无内容。", wbEmptyGroups: "库中无会话（或当前过滤无匹配）。", wbSoftDelete: "软删除（{count}）", wbPurge: "彻底删除（{count}）",
-  wbSoftDeleteHint: "软删除所选会话（可逆）", wbFilterFirstHint: "先按账号过滤，再执行删除（归属校验需要账号范围）", wbPurgeHint: "彻底删除所选会话（含正文；备份前置，不可逆）", wbFilterRequiredNote: "删除操作需先按账号过滤（归属校验锚）。",
+  wbSoftDeleteHint: "软删除所选会话（可逆）", wbFilterFirstHint: "先按账号过滤，再执行删除（归属校验需要账号范围）", wbPurgeHint: "彻底删除所选会话（含正文；先关停再独立备份，不可逆）", wbFilterRequiredNote: "删除操作需先按账号过滤（归属校验锚）。",
   // WB 库体检（WB421-481）
   wbCheckupTitle: "库体检", wbCheckupOrphan: "孤儿正文", wbCheckupMissing: "缺失正文", wbCheckupSoftDeleted: "软删除规模", wbCheckupForeign: "外部目录", wbCheckupCandidates: "归并候选", wbCheckupOrphanValue: "{count} 份（正文有、索引无）", wbCheckupMissingValue: "{count} 条（索引有、正文无{sample}）", wbCheckupSoftDeletedValue: "{count} 条",
   wbCheckupForeignValue: "{count} 个（cwd 不在已知项目集）", wbCheckupCandidatesValue: "{count} 组（同一 cwd 多转义形态）", wbCheckupIdle: "尚未体检。", wbCheckupBusy: "体检中…", wbCheckupAction: "立即体检（只读）", wbCheckupFailure: "库体检未完成——{reason}", wbMergeEntry: "归并：{cwd}", wbMergeHint: "把 {count} 个变体目录归并到 {cwd}",
   // WB 软删除确认（WB486-500）：可逆，单次确认，云端行由后端跳过
   wbSoftConfirmTitle: "软删除会话", wbSoftConfirmLine1: "将把所选 {count} 条会话标记为已删除（可恢复）。", wbSoftConfirmLine2: "云端会话不会受影响；执行时如客户端在运行会先关闭再重启。", wbSoftConfirm: "软删除", wbSoftConfirmBusy: "删除中…", wbSoftConfirmTestId: "workbuddy-library-soft-delete-confirm",
   // WB 彻底删除确认（WB502-519，决策 7 与软删分开确认；备份失败整单拒绝）
-  wbPurgeConfirmTitle: "彻底删除会话", wbPurgeConfirmLine1: "将把所选 {count} 条会话连同正文文件一并删除，不可恢复。", wbPurgeConfirmLine2: "执行前会自动创建滚动备份（含 workbuddy.db 与正文目录），备份失败则整单拒绝。",
+  wbPurgeConfirmTitle: "彻底删除会话", wbPurgeConfirmLine1: "将把所选 {count} 条会话连同正文文件一并删除，不可恢复。", wbPurgeConfirmLine2: "执行前会先关闭客户端，再创建一份独立保留的安全备份（含 workbuddy.db 与正文目录，不占用你的备份链）；备份失败则整单拒绝。",
   wbPurgeConfirmLine3: "执行时如客户端在运行会先关闭再重启。", wbPurgeConfirm: "彻底删除", wbPurgeConfirmBusy: "删除中…", wbPurgeConfirmTestId: "workbuddy-library-purge-confirm",
   // WB cwd 归并确认（WB521-537）
   wbMergeConfirmTitle: "归并项目目录", wbMergeConfirmLine1: "将把以下 {count} 个变体目录的会话归并到 {cwd}（同一 cwd 的历史转义形态收敛）：{variants}。", wbMergeConfirmLine2: "归并只改写本机索引归属与正文目录位置，不删除任何会话。", wbMergeConfirmLine3: "执行时如客户端在运行会先关闭再重启。",
   wbMergeConfirm: "确认归并", wbMergeConfirmBusy: "归并中…", wbMergeConfirmTestId: "workbuddy-library-merge-confirm",
   // WB 回执（WB132-173；tail.restarted 追加「已重启客户端」）
-  wbSoftDeleteReceipt: "已软删除 {count} 条会话（可逆）{restarted}。", wbPurgeReceipt: "已彻底删除 {count} 条会话（删除正文 {bodies} 份，前置备份 {backup}）{restarted}。", wbMergeReceipt: "已归并 {moved} 条会话到 {cwd}（正文迁移 {bodies} 份）{restarted}。", wbRestarted: "，已重启客户端", wbFailureSuffix: "数据未被改动，请稍后重试。",
+  wbSoftDeleteReceipt: "已软删除 {count} 条会话（可逆）{restarted}。", wbPurgeReceipt: "已彻底删除 {count} 条会话（删除正文 {bodies} 份，安全备份 {backup}）{restarted}。", wbMergeReceipt: "已归并 {moved} 条会话到 {cwd}（正文迁移 {bodies} 份）{restarted}。", wbRestarted: "，已重启客户端", wbFailureSuffix: "数据未被改动，请稍后重试。",
   wbMessagesFailure: "消息读取未完成——{reason}", wbNotifyPrefix: "WorkBuddy：",
   // 插件 tab（P27-460）
   pluginRegion: "主库插件", pluginSegmentsAria: "插件视图", pluginInstalled: "已装插件", pluginMarket: "插件市场", pluginSearch: "搜索插件", pluginRefresh: "刷新", pluginRefreshHint: "重新读取插件状态",

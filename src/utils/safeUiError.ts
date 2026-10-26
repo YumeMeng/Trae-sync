@@ -691,6 +691,11 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     /wb_library_merge_invalid/i,
     "归并目标已失效（目录可能已被移动或删除），请刷新后重新体检再归并。",
   ],
+  // ===== P0-2 彻底删除的安全备份（WB-AUDIT-B #6）：失败即整单拒绝 =====
+  [
+    /workbuddy_backup_source_unavailable|workbuddy_backup_io|workbuddy_backup_target_exists/i,
+    "删除前的安全备份未完成（WorkBuddy 数据目录或备份位置不可用），本次彻底删除已整单取消，数据未被改动。",
+  ],
   // ===== P17-T4c⑤ WorkBuddy 凭据自持：续期/账号池错误码 =====
   [
     /workbuddy_refresh_rejected/i,

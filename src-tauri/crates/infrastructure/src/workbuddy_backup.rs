@@ -32,6 +32,13 @@
 //!   不一致，必须先关客户端）；任一成员压缩失败 → 删除暂存目录
 //!   整体失败（fail-closed，不产出不完整备份，零副作用）。
 //!
+//! P0-2 纪律补充（WB-AUDIT-B #6）：彻底删除（purge）的安全备份**不是**
+//! 用户备份链的一员——它发布到 `{backups_root}/purge-safety/` 专用子目录
+//! （[`backup_workbuddy_purge_safety_stamped`]），滚动只在该子目录内进行，
+//! 用户手动备份链（根部 `workbuddy-data-{stamp}`）不被清理；且备份调用点
+//! 必须在客户端关停之后（与 create/restore 同纪律，见组合根
+//! `workbuddy_library_commands`）。
+//!
 //! 布局：`{target_dir}/workbuddy-data-{stamp}/manifest.json` +
 //! `{app-config.json|auth/…|containers/…|db/…|identity/…|projects/…}.zst`。
 //! 恢复按命名空间前缀映射回各源位置并 sha256 校验；恢复路径对压缩
@@ -48,6 +55,11 @@ use crate::master_handover::{compress_file_create_new, decompress_backup_member}
 
 /// 备份目录前缀（`workbuddy-data-{stamp}`）。
 const BACKUP_DIR_PREFIX: &str = "workbuddy-data-";
+/// P0-2（WB-AUDIT-B #6）：彻底删除安全备份专用子目录名。安全备份落在
+/// `{backups_root}/purge-safety/` 下——与用户手动备份链（`{backups_root}`
+/// 根部的 `workbuddy-data-{stamp}`）物理隔离，滚动清理只发生在安全目录
+/// 内部，**永不触碰用户链**（枚举/裁剪只认根部前缀，子目录天然不入选）。
+const PURGE_SAFETY_DIR: &str = "purge-safety";
 /// 清单文件名（备份目录根部）。
 const MANIFEST_NAME: &str = "manifest.json";
 /// manifest 读取上限（成员清单按 200 字节/条估算，数千成员仍在限内）。
@@ -316,6 +328,42 @@ pub fn backup_workbuddy_scope_stamped(
     stamp: u64,
 ) -> Result<WorkBuddyBackupOutcome, WorkBuddyBackupError> {
     backup_workbuddy_scope_stamped_inner(sources, target_dir, stamp, true)
+}
+
+/// P0-2（WB-AUDIT-B #6）：彻底删除的安全备份入口——**独立保留位**，
+/// 与用户备份链物理隔离。
+///
+/// 语义与滚动版一致，但目标目录是 `{backups_root}/purge-safety`：
+/// - 用户手动备份链在 `{backups_root}` 根部（`workbuddy-data-{stamp}`），
+///   枚举/滚动只认根部前缀，`purge-safety/` 子目录天然不入选——purge
+///   不会清掉用户链（审计 #6 的第二处缺陷）；
+/// - 安全备份自身在子目录内滚动（同一时刻至多一份），避免每次彻底删除
+///   都在磁盘上堆一份全量副本（库 + 正文可达 MB~GB 级）；
+/// - 回执目录 = `{backups_root}/purge-safety/workbuddy-data-{stamp}`，UI
+///   文案据此说明「独立保留、不进用户备份链」。
+///
+/// 调用纪律（组合根）：必须在客户端**关停之后**调用（活库带 wal 快照
+/// 不一致——与 `create_workbuddy_backup` 同一纪律，审计 #6 的第一处缺陷）。
+pub fn backup_workbuddy_purge_safety_to(
+    sources: &WorkBuddyBackupSources,
+    backups_root: &Path,
+) -> Result<WorkBuddyBackupOutcome, WorkBuddyBackupError> {
+    backup_workbuddy_purge_safety_stamped(sources, backups_root, unix_seconds_now())
+}
+
+/// 显式时间戳版本（离线单测确定性构造现场）。
+pub fn backup_workbuddy_purge_safety_stamped(
+    sources: &WorkBuddyBackupSources,
+    backups_root: &Path,
+    stamp: u64,
+) -> Result<WorkBuddyBackupOutcome, WorkBuddyBackupError> {
+    let safety_dir = backups_root.join(PURGE_SAFETY_DIR);
+    backup_workbuddy_scope_stamped_inner(sources, &safety_dir, stamp, true)
+}
+
+/// 安全备份专用子目录（回执/展示用；不自动创建）。
+pub fn purge_safety_dir(backups_root: &Path) -> PathBuf {
+    backups_root.join(PURGE_SAFETY_DIR)
 }
 
 /// P19-B8：非滚动发布变体（**保留既有链条**）——恢复前置「再备份当前态
@@ -1164,6 +1212,64 @@ mod tests {
         assert!(target.path().join("workbuddy-data-abc").is_dir());
         assert!(target.path().join(".wb-baking-600").is_dir());
         assert!(target.path().join("unrelated.txt").is_file());
+    }
+
+    /// P0-2（WB-AUDIT-B #6）：彻底删除的安全备份落在 `purge-safety/`
+    /// 子目录，**用户手动备份链不被清理**——造 3 份用户手动备份（滚动版
+    /// 会清到只剩 1 份），再跑 purge 安全备份，3 份必须原样在盘；安全备份
+    /// 自身在子目录内滚动（至多 1 份），且不进用户链枚举。
+    #[test]
+    fn purge_safety_backup_keeps_user_manual_chain() {
+        let root = tempdir().unwrap();
+        let sources = make_sources(root.path());
+        let backups_root = root.path().join("backups");
+
+        // 用户手动链：3 份（用 keep_chain 变体模拟「用户已有多份手动备份」
+        // 现场——滚动版自身只会留 1 份，故这里显式构造 3 份）。
+        for stamp in [1000_u64, 2000, 3000] {
+            backup_workbuddy_scope_stamped_keep_chain(&sources, &backups_root, stamp).unwrap();
+        }
+        assert_eq!(list_workbuddy_backup_stamps(&backups_root), vec![1000, 2000, 3000]);
+
+        // purge 安全备份（独立保留位）：不得触碰上述 3 份。
+        let first = backup_workbuddy_purge_safety_stamped(&sources, &backups_root, 4000).unwrap();
+        assert_eq!(
+            first.backup_dir,
+            purge_safety_dir(&backups_root).join("workbuddy-data-4000"),
+            "安全备份发布到 purge-safety 专用子目录"
+        );
+        assert!(first.backup_dir.join("manifest.json").is_file());
+        assert_eq!(
+            first.rolled_over, 0,
+            "安全目录内首份，无旧份可滚动（滚动只在子目录内）"
+        );
+        assert_eq!(
+            list_workbuddy_backup_stamps(&backups_root),
+            vec![1000, 2000, 3000],
+            "用户备份链三份全部原样（purge 不清用户链）"
+        );
+        // 用户链枚举也不含安全份（两域互不干扰）。
+        assert_eq!(list_workbuddy_backups(&backups_root).len(), 3);
+        assert!(purge_safety_dir(&backups_root)
+            .join("workbuddy-data-4000")
+            .join("db")
+            .join("workbuddy.db.zst")
+            .is_file());
+
+        // 第二次 purge：安全目录内滚动（旧安全份清理），用户链仍原样。
+        let second = backup_workbuddy_purge_safety_stamped(&sources, &backups_root, 5000).unwrap();
+        assert_eq!(second.rolled_over, 1, "安全份自身滚动单份");
+        assert!(!first.backup_dir.exists(), "上一份安全备份被清理（可再生数据）");
+        assert_eq!(
+            list_workbuddy_backup_stamps(&backups_root),
+            vec![1000, 2000, 3000],
+            "第二次 purge 后用户备份链仍三份原样"
+        );
+        // 用户链裁剪（prune）同样不碰安全子目录。
+        assert_eq!(prune_workbuddy_backups(&backups_root, 1), 2);
+        assert!(purge_safety_dir(&backups_root)
+            .join("workbuddy-data-5000")
+            .is_dir());
     }
 
     /// 链条目统计：manifest 可读时给声明值，磁盘字节为实际遍历合计。
