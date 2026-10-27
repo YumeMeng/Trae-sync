@@ -5,9 +5,10 @@ import { Badge, type BadgeTone } from "../../../ui/Badge";
 import type { BackupChainRowView, BackupSectionView, SettingsActionView, SettingsTone } from "../config";
 
 /**
- * 备份区（P4f-4a，纯展示）：分区壳 + 备份链 + 空态/读取失败态 + 保留块 + 凭据开关 + 动作行 + 恢复步骤。
+ * 备份区（P4f-4a，纯展示）：分区壳 + 备份链 + 空态/读取失败态 + 凭据开关 + 动作行 + 恢复步骤
+ * （FIX-COPYSYNC：原「保留块」随保留档位开关退役一并删除）。
  * 旧实现对照 TraeSettingsVariant.tsx L318-451（TRAE：整区随链可插拔消失）与 WorkBuddyBackupSection.tsx
- * L103-207（WB：壳恒在，读取中/失败/空态三档）。七项能力分化（删除/保链/保留/位置/凭据/附属件/回执）
+ * L103-207（WB：壳恒在，读取中/失败/空态三档）。能力分化（删除/保链/位置/凭据/附属件/回执）
  * 全部由视图模型表达，本层不判断产品、不读数据、不发命令：view 为 null 即整区不渲染（TRAE 口径）。
  * WB 的删除入口与链上多选只渲染（锚 workbuddy-backup-delete / -select-{stamp} 逐字保留），
  * 确认弹层与动作编排归 P4f-4b；本层不弹窗、不发命令。
@@ -83,21 +84,20 @@ export interface BackupSectionProps {
   onDeleteSelected: () => void;
   onChangeLocation: () => void;
   onToggleCredentials: (checked: boolean) => void;
-  onRetentionChange: (enabled: boolean) => void;
   /** 读取失败态的重试（WB L126；TRAE 无该态，视图不给即不渲染）。 */
   onRetry: () => void;
 }
 
 export function BackupSection({
   view, busy = [], disabled = false, disabledReason = null,
-  onCreate, onRestore, onToggleSelect, onDeleteSelected, onChangeLocation, onToggleCredentials, onRetentionChange, onRetry,
+  onCreate, onRestore, onToggleSelect, onDeleteSelected, onChangeLocation, onToggleCredentials, onRetry,
 }: BackupSectionProps) {
   if (view === null) return null;
   const isBusy = (id: string): boolean => busy.includes(id);
   /**
    * 禁用判据全部来自数据，不设「整体锁定」：①外部 disabled（页面门禁/只读）；②页面注入的 busy 动作 id；
    * ③动作自身的 disabledReason（builder 已把 busy 折算进去，如 WB 的「备份操作进行中」）。
-   * 视图模型没有保留/凭据各自的忙碌位（P4f-2 报告记的诚实缺口）：保留块走 ①②，凭据开关再叠加创建原因。
+   * 视图模型没有凭据开关的忙碌位（P4f-2 报告记的诚实缺口）：凭据开关走 ①② 并叠加创建原因。
    */
   const locked = (testId: string, reason: string | null = null): boolean =>
     disabled || reason !== null || isBusy(testId);
@@ -128,21 +128,7 @@ export function BackupSection({
             title={disabledReason ?? undefined}>{view.loadError.retryLabel}</button>} />
       ) : !chainReadable ? null : (
         <>
-          {/* 保留块（TRAE 独有，旧 L332-352）：能力与数据齐备时视图才给，本层不补默认。 */}
-          {view.retention !== null && (
-            <div className="account-center__key-grid" data-testid={view.retention.testId}>
-              <label className="account-center__target-field">
-                <span>{view.retention.label}</span>
-                <select value={view.retention.enabled ? "on" : "off"} data-testid={view.retention.selectTestId}
-                  disabled={locked(view.retention.selectTestId)}
-                  onChange={(event) => onRetentionChange(event.target.value === "on")}>
-                  <option value="on">{view.retention.onLabel}</option>
-                  <option value="off">{view.retention.offLabel}</option>
-                </select>
-              </label>
-              <span className="account-center__meta" data-testid={view.retention.hintTestId}>{view.retention.hint}</span>
-            </div>
-          )}
+          {/* FIX-COPYSYNC：保留块（旧 L332-352）随保留档位开关退役一并删除，此处不再渲染。 */}
           {view.rows.length > 0 ? (
             <ul className="settings-backup__list" data-testid={chainTestId}>
               {view.rows.map((row) => (

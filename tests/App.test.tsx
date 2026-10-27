@@ -361,7 +361,6 @@ describe("应用工作区入口", () => {
       last_active_unix_seconds: null,
       size_bytes: 0,
     }));
-    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
     mockRoute("get_auto_checkin_settings", () => ({ enabled: false, daily_time_hhmm: "09:00", ledger: null }));
 
     render(<App />);

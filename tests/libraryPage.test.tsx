@@ -192,7 +192,13 @@ describe("库页（TRAE）：三 tab / 树 / 查看器 / 选择与删除", () =>
     fireEvent.click(screen.getByTestId("library-project-p2"));
     expect(screen.getByTestId("batch-count")).toHaveTextContent("已选 4 个会话 · 2 个项目");
     fireEvent.click(screen.getByTestId("batch-merge"));
-    expect(await screen.findByTestId("merge-confirm")).toHaveTextContent("合并 2 个项目"); expect(screen.getByTestId("merge-target-p1")).toBeChecked();
+    const mergeDialog = await screen.findByTestId("merge-confirm");
+    expect(mergeDialog).toHaveTextContent("合并 2 个项目"); expect(screen.getByTestId("merge-target-p1")).toBeChecked();
+    // FIX-COPYSYNC（原 DIFF-1 #41）：P17-A3 已退役归并自动备份（library_archive.rs L3054-3055 backup_path 恒空），
+    // 旧句「合并前会自动备份 / 误合并可用备份人工恢复」与行为相反，改为如实描述。
+    expect(mergeDialog).toHaveTextContent("本次合并不会自动创建备份");
+    expect(mergeDialog).not.toHaveTextContent("合并前会自动备份");
+    expect(mergeDialog).not.toHaveTextContent("误合并可用备份人工恢复");
     fireEvent.click(screen.getByTestId("merge-confirm-confirm"));
     await waitFor(() => expect(argsOf("merge_master_projects")).toEqual({ sourceProjectIds: ["p2"], targetProjectId: "p1", libraryId: "master" }));
   });

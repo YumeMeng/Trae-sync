@@ -61,7 +61,6 @@ describe("设置页装配（P4f-5）", () => {
   it("两个已登记产品各自渲染真实分区，不出现「暂不支持」占位（FIX-12b）", async () => {
     mockRoute("get_master_backup_chain", () => ({ backups: [], backup_dir: "D:\\bak", keep_policy: 5 }));
     mockRoute("get_auto_checkin_settings", () => ({ enabled: false, daily_time_hhmm: "09:00", ledger: null }));
-    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
     mockRoute("get_workbuddy_auto_checkin_status", () => ({ enabled: false, daily_time_hhmm: "09:30", ledger: null }));
     mockRoute("list_workbuddy_checkin_accounts", () => []);
     mockRoute("list_workbuddy_backups", () => ({ backup_dir: "C:\\bak", backups: [] }));
@@ -102,7 +101,6 @@ describe("设置页装配（P4f-5）", () => {
       backups: [], backup_dir: "D:\\bak", keep_policy: 5,
     }));
     mockRoute("get_auto_checkin_settings", () => ({ enabled: false, daily_time_hhmm: "09:00", ledger: null }));
-    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
 
     render(<SettingsPage active={true} productId="trae_cn" />);
     fireEvent.click(await screen.findByTestId("backup-location-change"));

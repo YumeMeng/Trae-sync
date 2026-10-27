@@ -127,7 +127,6 @@ export function useWorkBuddySettings(active: boolean): SettingsPageData {
     },
     openLocation: () => undefined, // WB 固定 storage_root/workbuddy-backups（无位置变更能力）
     toggleCredentials: () => undefined, // WB 固定含凭据（P19 决策 1）
-    changeRetention: () => undefined, // WB 滚动单份在 create 内（无保留设置）
     retry: () => { void loadChain(); },
   };
   // FIX-12b：按产品构造判别联合的合法一支（productId 与载荷键同名同值），不再由页面拼装。

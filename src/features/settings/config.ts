@@ -47,10 +47,6 @@ export interface BackupChainRowView {
 export interface BackupSectionView {
   readonly testId: string; readonly eyebrow: string; readonly title: string; readonly countBadge: string; readonly countTone: SettingsTone;
   readonly loadingNote: string | null; readonly backupDirLabel: string; readonly backupDir: string;
-  readonly retention: {
-    readonly testId: string; readonly label: string; readonly selectTestId: string; readonly enabled: boolean;
-    readonly onLabel: string; readonly offLabel: string; readonly hintTestId: string; readonly hint: string;
-  } | null;
   readonly rows: readonly BackupChainRowView[]; readonly emptyText: string;
   readonly credentialsToggle: { readonly testId: string; readonly title: string; readonly strong: string;
     readonly summary: string; readonly checked: boolean } | null;
@@ -73,11 +69,15 @@ export interface SettingsTexts { readonly notificationPrefix: string; readonly f
 
 // ===== 能力表（照 P4f-design §2 八项差异；A=缺失、B=表现不同、C=一致） =====
 
-/** 备份能力分化——只保留真实被读取的五项（FIX-14 / M-8 收敛：attachments、receipt 零消费已删除）。 */
+/**
+ * 备份能力分化——只保留真实被读取的四项（FIX-14 / M-8 收敛：attachments、receipt 零消费已删除；
+ * FIX-COPYSYNC：retention「保留档位开关」随 P17-A3 滚动单份退役一并移除——该开关只写配置、
+ * 生产路径无裁剪（library_archive.rs set_backup_retention 仅落盘；prune_backups_if_enabled_in 为
+ * #[cfg(test)]；create_master_backup 恒滚动删旧），文案因此与行为相反，见 KNOWN-ISSUES K-15）。
+ */
 export interface BackupCapabilities {
   readonly deletion: boolean; // A 链上多选删除：仅 WB（TRAE delete_master_backups 前端零引用）
   readonly safetyChain: "restore-safety-backup" | "none"; // A 恢复前自动保链：仅 WB（safety_backup_stamp 必上屏）
-  readonly retention: boolean; // A 保留开关（滚动单份）：仅 TRAE（WB 滚动在 create 内，回执 rolled_over）
   readonly location: boolean; // A 更改备份位置（迁移勾选）：仅 TRAE（WB 固定 storage_root/workbuddy-backups）
   readonly credentials: "toggle-default-off" | "always-included"; // B 凭据：TRAE 可选默认不勾 / WB 固定含（P19 决策 1）
 }
@@ -103,20 +103,20 @@ export const SETTINGS_CAPABILITIES: Record<string, SettingsCapabilities> = {
   trae_cn: {
     supported: true,
     participateAll: false, autoCheckin: "inline",
-    backup: { deletion: false, safetyChain: "none", retention: true, location: true,
+    backup: { deletion: false, safetyChain: "none", location: true,
       credentials: "toggle-default-off" },
   },
   workbuddy: {
     supported: true,
     participateAll: true, autoCheckin: "shared-card-with-participation",
-    backup: { deletion: true, safetyChain: "restore-safety-backup", retention: false, location: false,
+    backup: { deletion: true, safetyChain: "restore-safety-backup", location: false,
       credentials: "always-included" },
   },
 };
 /** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
 export const UNSUPPORTED_SETTINGS_CAPABILITIES: SettingsCapabilities = {
   supported: false, participateAll: false, autoCheckin: "none",
-  backup: { deletion: false, safetyChain: "none", retention: false, location: false,
+  backup: { deletion: false, safetyChain: "none", location: false,
     credentials: "always-included" },
 };
 /** 按产品取能力表（页面与 builder 的唯一产品差异入口）；未登记产品 fail-closed 到空能力档。 */
@@ -146,10 +146,9 @@ export const SETTINGS_TEXTS = {
   // 备份区共用壳：L324/325/328（TRAE）· WB L107/108/112/118
   backupEyebrow: "数据安全", backupTitleTrae: "主库数据备份", backupTitleWb: "对话库备份", backupCount: "现有 {count} 份",
   backupDirLabel: "当前备份位置：", backupDirLabelWb: "备份目录：{dir}", backupLoadingWb: "正在读取备份链…",
-  // TRAE 保留块：L335/342/343/348/349/443
-  retentionLabel: "自动清理旧备份", retentionOn: "开启（只保留最新一份）", retentionOff: "关闭（旧备份不自动删除）",
-  retentionHintOn: "同一时刻只保留最新一份备份；新备份生成后，更早的会自动删除", retentionHintOff: "当前未开启自动清理，备份不会被自动删除",
-  retentionStepsOn: "超出保留份数的旧备份会自动清理（当前保留 {keep} 份）。", retentionStepsOff: "未开启自动清理时，备份不会被自动删除。",
+  // FIX-COPYSYNC：原保留块七键（retentionLabel/On/Off、retentionHintOn/Off、retentionStepsOn/Off，旧 L335/342/343/348/349/443）
+  // 随「保留档位开关」退役一并删除——旧文案「关闭（旧备份不自动删除）」「备份不会被自动删除」与后端滚动单份行为相反。
+  backupStepsRetention: "同一时刻只保留最新一份备份；新备份生成后，更早的会自动删除。",
   // TRAE 链行与凭据：L362/364/367/369/378/381/554/555
   backupWalTitle: "备份包含运行附属件，恢复时需一并复制回原位", backupWalBadge: "含附属件", backupSnapshotBadge: "完整快照",
   backupCredTitle: "这份备份同时保存了账号凭据（加密密文），恢复时把凭据子目录一并复制回签到材料目录", backupCredBadge: "含凭据",

@@ -85,7 +85,8 @@ export const ASSEMBLERS: Record<string, (data: EnvironmentData, ui: PageUi) => A
       snapshot: { productId: "workbuddy", workbuddy: { ...workbuddy, checking: ui.busyState.checking,
         loading: ui.loading, error: ui.error } },
       masterStatusTone: wbToneOf(workbuddy.deepHealth?.live_status),
-      // WB 无收编/清理能力（能力表 incorporate="cwd-merge" / cleanup=false）：恒零规模、无目标账号。
+      // WB 无收编/清理能力（能力表 incorporate="absent" / cleanup=false；FIX-COPYSYNC 修正原错登的
+      // "cwd-merge"——那是库页能力）：恒零规模、无目标账号，环境页不出现收编入口。
       incorporateScaleOf: () => EMPTY_INCORPORATE_SCALE, incorporateAccountNameOf: () => null,
     };
   },

@@ -67,6 +67,9 @@ describe("FIX-13 未登记产品 fail-closed（六处各一例）", () => {
     expect(caps.multiInstance).toBe("none");
     expect(caps.liveStats).toBe("none");
     expect(caps.environmentLifecycle).toBe(false);
+    // FIX-COPYSYNC：#28 把 WB 的 incorporate 由错登的 "cwd-merge" 改 "absent"（库页能力误登环境页）；
+    // 未登记产品仍 fail-closed 到 "none"（未登记档，不借 WB 的 absent）。
+    expect(caps.incorporate).toBe("none");
     expect(caps).not.toBe(ENV_CAPABILITIES.trae_cn);
     expect(caps).not.toBe(ENV_CAPABILITIES.workbuddy);
   });
@@ -91,7 +94,10 @@ describe("FIX-13 未登记产品 fail-closed（六处各一例）", () => {
     expect(caps.autoCheckin).toBe("none");
     expect(caps.participateAll).toBe(false);
     expect(caps.backup.deletion).toBe(false);
-    expect(caps.backup.retention).toBe(false);
+    // FIX-COPYSYNC：retention「保留档位开关」随 P17-A3 退役从能力表移除，改断言其余三项仍 fail-closed。
+    expect(caps.backup.location).toBe(false);
+    expect(caps.backup.safetyChain).toBe("none");
+    expect(caps.backup.credentials).toBe("always-included");
     expect(caps).not.toBe(SETTINGS_CAPABILITIES.trae_cn);
     expect(caps).not.toBe(SETTINGS_CAPABILITIES.workbuddy);
   });

@@ -38,7 +38,6 @@ describe("设置页读取失败不再静默（FIX-7 / M-9）", () => {
   it("TRAE 备份链读取失败：notify.error 如实报因，已有备份数据不被清空", async () => {
     let failChain = false;
     mockRoute("get_auto_checkin_settings", () => ({ enabled: false, daily_time_hhmm: "09:00", ledger: null }));
-    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
     mockRoute("get_master_backup_chain", () => {
       if (failChain) throw new Error("boom");
       return traeChain;

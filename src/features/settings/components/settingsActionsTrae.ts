@@ -6,8 +6,7 @@
 import { notify } from "../../../platform/notify";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
 import {
-  createMasterBackup, migrateMasterBackups, restoreMasterBackup, saveAutoCheckinSettings,
-  saveBackupRetention, setBackupDir,
+  createMasterBackup, migrateMasterBackups, restoreMasterBackup, saveAutoCheckinSettings, setBackupDir,
 } from "../../../platform/settings";
 import type { SettingsIo } from "./settingsTypes";
 
@@ -34,19 +33,6 @@ export async function saveTraeAuto(enabled: boolean, dailyTimeHhmm: string, io: 
     notify.success(enabled ? `自动签到已开启，每日 ${dailyTimeHhmm} 后自动执行。` : "自动签到已关闭。");
   } catch (reason: unknown) {
     notify.error(safeUiErrorMessage(reason, "自动签到设置保存失败。"));
-  }
-}
-
-/** 保存保留开关：keep 原样透传（P17-A3 已退役为滚动单份，旧 L197-214）。 */
-export async function saveTraeRetention(enabled: boolean, keep: number, io: SettingsIo): Promise<void> {
-  try {
-    await saveBackupRetention({ enabled, keep });
-    await io.reloadRetention();
-    notify.success(enabled
-      ? "备份自动清理已开启：同目录只保留最新一份备份，更早的会在新备份生成后删除。"
-      : "备份自动清理已关闭，旧备份不会再被自动删除。");
-  } catch (reason: unknown) {
-    notify.error(safeUiErrorMessage(reason, "备份清理设置保存失败。"));
   }
 }
 

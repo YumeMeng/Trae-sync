@@ -16,9 +16,8 @@ export type SettingsReadOutcome<T> =
 export interface SettingsIo {
   readonly reloadAuto: () => Promise<SettingsReadOutcome<unknown>>;
   readonly reloadChain: () => Promise<SettingsReadOutcome<unknown>>;
-  readonly reloadRetention: () => Promise<SettingsReadOutcome<unknown>>;
 }
-/** WB 无保留设置（滚动单份在 create 内），故只给两路刷新。 */
+/** WB 无保留设置（滚动单份在 create 内；该设置随 FIX-COPYSYNC 在 TRAE 侧亦已退役），故只给两路刷新。 */
 export interface WbIo {
   readonly reloadAuto: () => Promise<SettingsReadOutcome<unknown>>;
   readonly reloadChain: () => Promise<SettingsReadOutcome<unknown>>;
@@ -59,6 +58,5 @@ export interface SettingsActions {
   readonly deleteSelected: () => void;
   readonly openLocation: () => void;
   readonly toggleCredentials: (checked: boolean) => void;
-  readonly changeRetention: (enabled: boolean) => void;
   readonly retry: () => void;
 }

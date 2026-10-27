@@ -70,7 +70,8 @@ function rowFor(entry: WorkBuddyBackupEntryDto, busy: boolean, selected: readonl
       null, busy ? BACKUP_BUSY_REASON : null) };
 }
 
-/** 备份区（WB L103-207）：分区壳恒在（无链时只有标题与空态）；WB 无保留/位置/凭据开关/恢复步骤折叠区。 */
+/** 备份区（WB L103-207）：分区壳恒在（无链时只有标题与空态）；WB 无位置/凭据开关/恢复步骤折叠区
+ *  （保留设置随 FIX-COPYSYNC 在 TRAE 侧一并退役，WB 本就无该能力）。 */
 function backupFor(snapshot: WorkBuddySettingsSnapshot, caps: SettingsCapabilities): BackupSectionView {
   const chain = snapshot.backupChain, busy = snapshot.busy.backup, selected = snapshot.selectedStamps;
   const count = chain?.backups.length ?? 0, dir = chain?.backup_dir ?? "";
@@ -83,7 +84,6 @@ function backupFor(snapshot: WorkBuddySettingsSnapshot, caps: SettingsCapabiliti
     loadingNote: snapshot.backupLoading ? SETTINGS_TEXTS.backupLoadingWb : null, // WB L117 读取中优先
     // WB 旧实现单行「备份目录：{dir}」（WB L152）；TRAE 是前缀 + code，两产品各自逐字保留。
     backupDirLabel: fillSettingsText(SETTINGS_TEXTS.backupDirLabelWb, { dir }), backupDir: dir,
-    retention: null, // WB 无保留设置（caps.backup.retention=false；滚动单份在 create 内，回执 rolled_over）
     rows: chain?.backups.map((entry) => rowFor(entry, busy, selected)) ?? [],
     emptyText: SETTINGS_TEXTS.backupEmptyWb, // WB L200-205 空态
     credentialsToggle: null, // WB 固定含凭据（caps.backup.credentials=always-included，P19 决策 1）

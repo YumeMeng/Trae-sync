@@ -1,18 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AutoCheckinStatusDto } from "../types/account_switch";
-import type { BackupMigrationDto, BackupRetentionDto } from "../types/masterLibrary";
+import type { BackupMigrationDto } from "../types/masterLibrary";
 
 /**
  * 设置页命令的类型化封装（P4f-1）：features/settings 只引用本文件，页面与 hook 不出现命令名
  * （ui-guard 规则 5：src/features 内禁止 invoke(）。本文件只做 invoke 转接——不实现编排、
  * 不吞错误（失败原样抛出，由调用方按 safeUiError 词表映射文案）、不改后端命令契约。
  *
- * 6 条新封装的真实调用点（2026-10-24 grep 实测）：
+ * 4 条封装的真实调用点（2026-10-24 grep 实测；FIX-COPYSYNC 后保留两封装已删）：
  *   get_auto_checkin_settings / set_auto_checkin_settings → components/settings/TraeSettingsVariant.tsx L108 / L247
- *   get_backup_retention / set_backup_retention          → 同上 L98 / L200
  *   migrate_master_backups / set_backup_dir              → 同上 L162 / L178
- * 参数名逐条对照后端签名（checkin_schedule.rs L829 / L852，library_archive.rs L2341 / L2362 /
- * L2407 / L2452）：enabled / dailyTimeHhmm / keep / targetDir / backupDir。
+ * 参数名逐条对照后端签名（checkin_schedule.rs L829 / L852，library_archive.rs L2407 / L2452）：
+ * enabled / dailyTimeHhmm / targetDir / backupDir。
  *
  * 备份链相关只封装命令、不写编排（P4f-design §4 风险点 1–3）：滚动单份语义在后端 create 内，
  * 本层不判断保留策略、不串接"迁移→切换"顺序（顺序约束由调用方 hook 负责）。
@@ -35,20 +34,10 @@ export function saveAutoCheckinSettings(
 }
 
 /* ============================================================
- * 备份保留与备份位置（TRAE 设置页；WB 无此两项能力，见 SETTINGS_CAPABILITIES）
+ * 备份位置（TRAE 设置页；WB 无该能力，见 SETTINGS_CAPABILITIES）。
+ * FIX-COPYSYNC：原「备份保留」两封装（get/set_backup_retention）随保留档位开关退役删除，
+ * 后端命令仍在（src-tauri/src/lib.rs 注册），前端零引用。
  * ============================================================ */
-
-/** 读取备份保留设置（get_backup_retention；keep 仅为后端契约兼容，语义已退役为滚动单份）。 */
-export function readBackupRetention(): Promise<BackupRetentionDto> {
-  return invoke<BackupRetentionDto>("get_backup_retention");
-}
-
-/** 保存备份保留设置（set_backup_retention；enabled=自动清理开关，keep 原样透传不解释）。 */
-export function saveBackupRetention(
-  { enabled, keep }: { readonly enabled: boolean; readonly keep: number },
-): Promise<void> {
-  return invoke<void>("set_backup_retention", { enabled, keep });
-}
 
 /** 把现有备份复制到新目录（migrate_master_backups；逐文件校验、原位保留；须在 set_backup_dir 之前调用）。 */
 export function migrateMasterBackups(

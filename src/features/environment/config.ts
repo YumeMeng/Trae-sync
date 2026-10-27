@@ -103,7 +103,14 @@ export interface EnvironmentCapabilities {
   readonly environmentLifecycle: boolean; // A 创建/改名/删除（含删除规模预览）：仅 TRAE
   readonly login: "environment-login" | "accounts-page-only" | "none"; // A 环境内登录账号：仅 TRAE（none = 未登记）
   readonly loginHealth: "self-check" | "deep-health" | "none"; // B 登录健康口径：TRAE 自检四项 / WB deep health（none = 未登记）
-  readonly incorporate: "single-transaction" | "cwd-merge" | "none"; // B 收编：TRAE 单事务 / WB cwd 归并（none = 未登记）
+  /**
+   * B 收编（把滞留记录归入当前账号）：仅 TRAE 有单事务收编（环境页入口）。
+   * FIX-COPYSYNC（原 DIFF-1 #28）：WB 原登记 "cwd-merge" 是**把库页能力错登到环境页**——
+   * WB 的 cwd 归并在库页（workbuddy_library_commands.rs L385），环境页恒零规模
+   * （assembleEnvironment.tsx 的 WB 支 incorporateScaleOf 恒空），故改 "absent"
+   * （已登记但无该能力；"none" 专留未登记产品的 fail-closed 档，与 library.archive 同约定）。
+   */
+  readonly incorporate: "single-transaction" | "absent" | "none";
   readonly cleanup: boolean; // A 空项目清理（全库口径）：仅 TRAE
   readonly accountCapture: "environment-page" | "accounts-page" | "none"; // B 账号捕获入口位置（none = 未登记）
 }
@@ -118,7 +125,7 @@ export const ENV_CAPABILITIES: Record<string, EnvironmentCapabilities> = {
     supported: true,
     instanceControl: false, liveStats: "manual-only", multiInstance: "pending", environmentLifecycle: false,
     login: "accounts-page-only", loginHealth: "deep-health", cleanup: false,
-    incorporate: "cwd-merge", accountCapture: "accounts-page",
+    incorporate: "absent", accountCapture: "accounts-page",
   },
 };
 /** 未登记产品的能力档（FIX-13 / M-7 fail-closed）：全开关关闭、枚举 none、supported=false，不套用任一产品。 */
@@ -215,6 +222,8 @@ export type EnvTextKey = keyof typeof ENV_TEXTS;
  */
 export const ENV_KNOWN_COPY_MISMATCHES = {
   incorporateBackupStage: { textKey: "incorporateStageBackingUp", sourceLine: 1601 },
+  // FIX-COPYSYNC（原 DIFF-1 #28）：WB 环境页曾把库页 cwd 归并登记成环境页收编能力（incorporate="cwd-merge"），
+  // 现已改 "absent"——环境页不渲染收编入口，库页归并（workbuddy_library_commands.rs L385）不冒充环境页收编。
   cleanupAutoBackup: {
     textKeys: ["cleanupDialogLine1", "cleanupSuccess", "cleanupSuccessRelaunchFailed"],
     sourceLines: [798, 395, 394],

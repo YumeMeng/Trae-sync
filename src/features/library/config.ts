@@ -217,9 +217,12 @@ export const LIBRARY_TEXTS = {
   // TRAE 删除确认（L2278-2294：真删 + 备份前置，一次确认）
   deleteTitle: "删除 {count} 个会话", deleteConfirm: "确认删除", deleteBusy: "删除中…", deleteItemSuffix: " · {count} 条消息", deleteBody: "共 {messages} 条消息，删除前会自动备份。删除后这些会话将永久移除，无法在应用内恢复（备份文件保留，可人工恢复）。",
   // 合并确认（L2329-2339）
-  mergeTitle: "合并 {count} 个项目", mergeConfirm: "确认合并", mergeBusy: "合并中…", mergeBody: "{moved} 个会话将移入保留的项目（含已归档），合并前会自动备份。选择要保留的项目：其余项目的全部会话都会移入它，移空的项目会被清理。误合并可用备份人工恢复。",
-  // CN 归并确认（L2388-2417）
-  cnMergeTitle: "归并「{project}」到当前账号", cnMergeConfirm: "确认归并", cnMergeBusy: "归并中…", unregisteredAccount: "未登记账号", cnMergeBody: "将把其他账号在这个文件夹下的 {sessions} 个会话（共 {messages} 条消息）归并给 {target}，归并前会自动备份。",
+  // FIX-COPYSYNC（原 DIFF-1 #41）：P17-A3 已退役归并自动备份（library_archive.rs L3054-3055
+  // backup_path 恒空、LA L1499-1502 CN 同），原句「合并前会自动备份」「误合并可用备份人工恢复」
+  // 与行为相反，改为如实描述（登记见 LIBRARY_KNOWN_COPY_MISMATCHES）。
+  mergeTitle: "合并 {count} 个项目", mergeConfirm: "确认合并", mergeBusy: "合并中…", mergeBody: "{moved} 个会话将移入保留的项目（含已归档）；本次合并不会自动创建备份。选择要保留的项目：其余项目的全部会话都会移入它，移空的项目会被清理。",
+  // CN 归并确认（L2388-2417）：同上，归并前不再自动备份。
+  cnMergeTitle: "归并「{project}」到当前账号", cnMergeConfirm: "确认归并", cnMergeBusy: "归并中…", unregisteredAccount: "未登记账号", cnMergeBody: "将把其他账号在这个文件夹下的 {sessions} 个会话（共 {messages} 条消息）归并给 {target}；本次归并不会自动创建备份。",
   cnMergeTargetNote: "当前账号在这个文件夹已有 {count} 个会话，将合并在一起。", cnMergeItemSuffix: " · {sessions} 个会话 · {messages} 条消息",
   // 写门禁 / 归档草稿回执（L196-217、L897-1042）
   gateUnknown: "暂时无法确认当前库的操作状态，写操作暂不可用。", gatePending: "{operations}暂不可用。{reason}", gateUnknownCn: "暂时无法确认 Trae CN 的操作状态，写操作暂不可用。", gateArchiveLabel: "归档与恢复", gateMergeLabel: "项目归并", gateDeleteLabel: "删除",
@@ -285,6 +288,10 @@ export const LIBRARY_TEXTS = {
 export { fillTemplate as fillLibraryText } from "../../utils/format";
 /** 文案键类型（builder 取文案时获得字面量补全）。 */
 export type LibraryTextKey = keyof typeof LIBRARY_TEXTS;
+
+/** 已知前后端文案不一致登记表（FIX-COPYSYNC 新增，与 environment/config.ts 的 ENV_KNOWN_COPY_MISMATCHES
+ *  同族；正文与来源行号见 knownCopyMismatches.ts——本文件已触 300 行预算，故不在此处展开）。 */
+export { LIBRARY_KNOWN_COPY_MISMATCHES } from "./knownCopyMismatches";
 
 /** 通知前缀与页面兜底文案登记表（TRAE 回执无前缀；WB 一律「WorkBuddy：」）。 */
 export const LIBRARY_VIEW_TEXTS: Record<string, LibraryViewTexts> = {

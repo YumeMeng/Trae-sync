@@ -71,7 +71,6 @@ describe("设置面板", () => {
   it("单产品塌缩后设置页始终渲染完整管理面（P15-10）", async () => {
     mockRoute("get_master_backup_chain", () => ({ backups: [], backup_dir: "D:\\bak", keep_policy: 5 }));
     mockRoute("get_auto_checkin_settings", () => ({ enabled: false, daily_time_hhmm: "09:00", ledger: null }));
-    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
 
     render(<SettingsPanel active={true} />);
 
@@ -139,45 +138,6 @@ describe("设置面板", () => {
     await waitFor(() => expect(screen.getByTestId("backup-location-current")).toHaveTextContent("E:\\Fresh"));
   });
 
-  it("旧保留策略初始读取晚于写后刷新返回时，不覆盖新快照", async () => {
-    const delayedInitial = deferred<{ enabled: boolean; keep: number }>();
-    const freshRefresh = deferred<{ enabled: boolean; keep: number }>();
-    const save = deferred<void>();
-    let readCount = 0;
-    mockRoute("get_master_backup_chain", () => ({ backups: [], backup_dir: "D:\\Initial", keep_policy: 5 }));
-    mockRoute("get_backup_retention", () => {
-      readCount += 1;
-      if (readCount === 2) return delayedInitial.promise;
-      if (readCount === 3) return freshRefresh.promise;
-      return { enabled: true, keep: 5 };
-    });
-    mockRoute("set_backup_retention", () => save.promise);
-
-    const { rerender } = render(<SettingsPanel active={true} />);
-    await screen.findByTestId("backup-retention-settings");
-    fireEvent.change(screen.getByTestId("backup-retention-enabled-select"), { target: { value: "off" } });
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("set_backup_retention", { enabled: false, keep: 5 }));
-
-    // P15-10：单产品塌缩后用页面失活/激活翻转触发重读（产品切换场景已随塌缩移除）。
-    rerender(<SettingsPanel active={false} />);
-    rerender(<SettingsPanel active={true} />);
-    await waitFor(() => expect(readCount).toBe(2));
-    save.resolve(undefined);
-    await waitFor(() => expect(readCount).toBe(3));
-
-    freshRefresh.resolve({ enabled: false, keep: 3 });
-    await waitFor(() => {
-      expect(screen.getByTestId("backup-retention-enabled-select")).toHaveValue("off");
-      // P17-A3：保留份数输入已退役，滚动单份说明随开关状态切换。
-      expect(screen.getByTestId("backup-retention-hint")).toHaveTextContent(/不会被自动删除/);
-    });
-    delayedInitial.resolve({ enabled: true, keep: 9 });
-    await waitFor(() => {
-      expect(screen.getByTestId("backup-retention-enabled-select")).toHaveValue("off");
-      expect(screen.getByTestId("backup-retention-hint")).toHaveTextContent(/不会被自动删除/);
-    });
-  });
-
   it("旧自动签到初始读取晚于写后刷新返回时，不覆盖新快照", async () => {
     const delayedInitial = deferred<{
       enabled: boolean;
@@ -191,7 +151,6 @@ describe("设置面板", () => {
     }>();
     const save = deferred<void>();
     let readCount = 0;
-    mockRoute("get_backup_retention", () => ({ enabled: true, keep: 5 }));
     mockRoute("get_auto_checkin_settings", () => {
       readCount += 1;
       if (readCount === 2) return delayedInitial.promise;
@@ -318,8 +277,10 @@ describe("设置面板", () => {
     expect(section).toHaveTextContent("含附属件");
     expect(section).toHaveTextContent("完整快照");
     expect(section).toHaveTextContent("2.0 MiB");
-    // 恢复指引给出备份目录与人工步骤（P5-9：自动清理由保留设置决定，未开启时不自动删）。
-    expect(screen.getByTestId("master-backup-restore-hint")).toHaveTextContent(/不会被自动删除/);
+    // 恢复指引给出备份目录与人工步骤；FIX-COPYSYNC：保留开关退役后恒用如实句（滚动单份），
+    // 旧句「未开启时不自动删」与后端行为相反，已删。
+    expect(screen.getByTestId("master-backup-restore-hint")).toHaveTextContent(/只保留最新一份备份/);
+    expect(screen.getByTestId("master-backup-restore-hint")).not.toHaveTextContent(/不会被自动删除/);
     expect(screen.getByTestId("master-backup-restore-hint")).toHaveTextContent(/关闭 TRAE/);
 
     // 读取失败（fixture 模式等）：FIX-7 起不再静默——失败保留上次读到的链（不清空成
@@ -492,33 +453,30 @@ describe("设置面板", () => {
     });
   });
 
-  it("P5-9：备份分区展示保留设置并随开关保存", async () => {
-    let retention = { enabled: true, keep: 5 };
+  // FIX-COPYSYNC（原 DIFF-1 #47）：保留档位开关随 P17-A3 滚动单份退役——旧例「P5-9 备份分区展示保留设置
+  // 并随开关保存」断言的是「关闭后旧备份不自动删除」，与后端行为相反（create_master_backup 恒滚动删旧），
+  // 故连同开关一起删除；改守「保留块与保留命令都不再出现」。
+  it("FIX-COPYSYNC：备份分区不再渲染保留档位开关，也不再读取/保存保留设置", async () => {
     mockRoute("get_master_backup_chain", () => ({
       backups: [],
       backup_dir: "D:\\bak",
       keep_policy: 5,
     }));
-    mockRoute("get_backup_retention", () => ({ ...retention }));
-    mockRoute("set_backup_retention", () => {
-      retention = { enabled: false, keep: retention.keep };
-      return undefined;
-    });
 
     render(<SettingsPanel active={true} />);
-    const settings = await screen.findByTestId("backup-retention-settings");
-    // P17-A3 滚动单份：开启态说明只保留最新一份。
-    expect(screen.getByTestId("backup-retention-hint")).toHaveTextContent(/只保留最新一份/);
-    expect(screen.queryByTestId("backup-retention-keep-input")).not.toBeInTheDocument();
+    const section = await screen.findByTestId("master-backup-section");
 
-    fireEvent.change(screen.getByTestId("backup-retention-enabled-select"), { target: { value: "off" } });
-    await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith("set_backup_retention", { enabled: false, keep: 5 });
-    });
-    await waitFor(() => {
-      expect(notifyMock.success).toHaveBeenCalledWith("备份自动清理已关闭，旧备份不会再被自动删除。");
-    });
-    expect(settings).toBeInTheDocument();
+    // 保留块三件锚点（容器 / 下拉 / 说明）与已退役的份数输入一律不出现。
+    expect(screen.queryByTestId("backup-retention-settings")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backup-retention-enabled-select")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backup-retention-hint")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backup-retention-keep-input")).not.toBeInTheDocument();
+    // 不再出现与行为相反的承诺句。
+    expect(section).not.toHaveTextContent("不会被自动删除");
+    expect(section).not.toHaveTextContent("自动清理旧备份");
+    // 保留两命令一条都不发（读取门与动作都已删）。
+    expect(mockInvoke).not.toHaveBeenCalledWith("get_backup_retention", expect.anything());
+    expect(mockInvoke).not.toHaveBeenCalledWith("set_backup_retention", expect.anything());
   });
 
   it("P17-A2：从备份还原需单次确认，确认后调用还原并重读备份链", async () => {

@@ -24,7 +24,7 @@ const NO_ACTIONS: SettingsActions = {
   toggleAuto: () => undefined, changeTime: () => undefined, toggleParticipation: () => undefined,
   participateAll: () => undefined, createBackup: () => undefined, startRestore: () => undefined,
   toggleSelect: () => undefined, deleteSelected: () => undefined, openLocation: () => undefined,
-  toggleCredentials: () => undefined, changeRetention: () => undefined, retry: () => undefined,
+  toggleCredentials: () => undefined, retry: () => undefined,
 };
 /** 未登记产品无数据面：空动作出口 + 无弹层 + 无忙碌位（快照不伪造，由页面直接取空视图）。 */
 const NO_DATA: Omit<SettingsPageData, "snapshot"> = {
@@ -78,8 +78,7 @@ export function SettingsPage({ active, productId }: SettingsPageProps) {
       <BackupSection view={view.backup} busy={data.busyIds} onCreate={actions.createBackup}
         onRestore={actions.startRestore} onToggleSelect={actions.toggleSelect}
         onDeleteSelected={actions.deleteSelected} onChangeLocation={actions.openLocation}
-        onToggleCredentials={actions.toggleCredentials} onRetentionChange={actions.changeRetention}
-        onRetry={actions.retry} />
+        onToggleCredentials={actions.toggleCredentials} onRetry={actions.retry} />
 
       {/* 位置变更弹层（TRAE 独有，旧 L452-504）：WB 无该能力，data.location 恒 null。 */}
       {data.location !== null && (

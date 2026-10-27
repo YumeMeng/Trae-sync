@@ -2,7 +2,7 @@
 // 跨支载荷不可混（类型层）、未知产品 fail-closed 到空视图；读取门表已从页面迁入 registry。
 import { describe, expect, it } from "vitest";
 import type { AutoCheckinStatusDto } from "../src/types/account_switch";
-import type { BackupRetentionDto, MasterBackupChainDto } from "../src/types/masterLibrary";
+import type { MasterBackupChainDto } from "../src/types/masterLibrary";
 import type { WorkBuddyCheckinParticipationDto } from "../src/types/product";
 import type { WorkBuddyBackupChainDto } from "../src/types/workbuddyBackup";
 import type { WorkBuddyAutoCheckinStatusDto } from "../src/platform/workbuddyAdapter";
@@ -25,12 +25,9 @@ function traeChain(overrides: Partial<MasterBackupChainDto> = {}): MasterBackupC
     ...overrides,
   };
 }
-function traeRetention(overrides: Partial<BackupRetentionDto> = {}): BackupRetentionDto {
-  return { enabled: true, keep: 5, ...overrides };
-}
 function traeSnapshot(overrides: Partial<TraeSettingsSnapshot> = {}): TraeSettingsSnapshot {
   return {
-    autoCheckin: traeAuto(), backupChain: traeChain(), retention: traeRetention(), includeCredentials: false,
+    autoCheckin: traeAuto(), backupChain: traeChain(), includeCredentials: false,
     busy: { autoCheckin: false, backupCreate: false, location: false, restore: false }, ...overrides,
   };
 }
@@ -66,6 +63,11 @@ describe("SettingsSnapshot 判别联合（FIX-12 第一步）", () => {
     expect(view.backup?.testId).toBe("master-backup-section");
     expect(view.backup?.rows.map((row) => row.stampUnixSeconds)).toEqual([STAMP]);
     expect(view.texts.notificationPrefix).toBe("TRAE");
+    // FIX-COPYSYNC：保留块字段随保留档位开关退役从视图模型删除（文案曾承诺「关闭后不自动删除」）。
+    expect(view.backup !== null && "retention" in view.backup).toBe(false);
+    // 恢复步骤句改为如实描述滚动单份（不再随开关两态切换）。
+    expect(view.backup?.restoreHint?.text).toContain("只保留最新一份备份");
+    expect(view.backup?.restoreHint?.text).not.toContain("不会被自动删除");
   });
 
   // 契约：workbuddy 支可构造——同一联合的另一支走 WB builder，分区壳恒在（WB 独有）。

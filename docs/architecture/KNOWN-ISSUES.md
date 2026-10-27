@@ -22,6 +22,7 @@
 | K-04 | **已闭环** | 已修复 | 合并页页头四个 WB 动作未接线 → P4c-9b-1 修复 |
 | K-08 | **已闭环** | 已修复 | 主库消息「思考轨迹」展开列表 → P4e-7/8 接线 |
 | K-12 | **已闭环** | 已完成 | 设置页旧变体全部删除 → P4f-7 |
+| K-15 | **已修复** | 已修复（文案/能力对齐） | FIX-COPYSYNC：P17-A3 退役自动备份后遗留的三处有害文案/能力差异（#47/#41/#28） |
 
 ---
 
@@ -131,6 +132,59 @@ G6 消息着色/接力 tab 的 DOM 断言（纯派生 `tests/libraryRelayLegs.te
 ---
 
 ## 三、已闭环（保留结论，不再作为待办）
+
+### K-15 FIX-COPYSYNC：P17-A3 退役自动备份后的三处文案/能力滞后（2026-10-27，**已修复**）
+
+共同根因：P17-A3 把「自动备份 / 链式保留」退役后，前端文案与设置开关未同步——行为已变、文案仍承诺旧行为，
+且被单测锁定成「正确」。来源：只读审计 [.scratch/cmdr/DIFF-1.md](../../.scratch/cmdr/DIFF-1.md) #47 / #41 / #28。
+
+**#47 备份保留开关（设置页）——删除该开关**
+
+- 后端事实：set_backup_retention（src-tauri/src/library_archive.rs:2362）只写配置；prune_backups_if_enabled_in
+  （同文件 :2315）是 cfg(test) 门控，生产零调用；create_master_backup 仍滚动删旧（:1882
+  backup_master_trio_rolling_stamped）。故「关闭后旧备份不自动删除」与行为**相反**。
+- 决策：**保留档位开关随 P17-A3 退役移除**（保留 = 单份滚动已是既定设计，keep=N 已退役）。
+- 删除内容：能力表 BackupCapabilities.retention；视图模型 BackupSectionView.retention；文案七键
+  （retentionLabel/On/Off、retentionHintOn/Off、retentionStepsOn/Off，旧 L335/342/343/348/349/443）；
+  builder retentionFor；BackupSection 保留块渲染与 onRetentionChange；hook 第三路读取与
+  changeRetention/saveTraeRetention；SettingsIo.reloadRetention；platform/settings 的
+  readBackupRetention/saveBackupRetention（前端零引用；后端命令保留注册）。
+- 文案改动（前后对照）：恢复步骤句原按开关两态取词——开启「同一时刻只保留最新一份备份；新备份生成后，
+  更早的会自动删除」/ 关闭「未开启自动清理时，备份不会被自动删除」→ 现**恒用前者**（新增键
+  SETTINGS_TEXTS.backupStepsRetention）。删掉的「备份不会被自动删除」是谎报句。
+- 测试：删 2 例（「旧保留策略初始读取…不覆盖新快照」「P5-9 备份分区展示保留设置并随开关保存」——后者断言的
+  正是谎报句）；新增 1 例（保留块三锚点与份数输入不出现、两命令一条不发、区面不含「不会被自动删除」）；
+  settingsRegistry 补「视图无 retention 字段 + 恢复步骤句如实」；failClosedProducts 的 retention 断言改
+  location/safetyChain/credentials 三项 fail-closed。
+- backup-retention.json 仅兼容读写（铁律不变）；后端未改。
+
+**#41 归并文案（库页）——改为如实描述**
+
+- 后端事实：merge_master_projects 归并 backup_path 恒空串（library_archive.rs:3054-3055「字段保留为
+  前端契约兼容」）；CN 归并同（LA :1499-1502 原 backing_up 阶段与 backup_path 一并退役）。
+- 文案改动：mergeBody 原「…合并前会自动备份。…误合并可用备份人工恢复。」→「…（含已归档）；**本次合并
+  不会自动创建备份**。…」；cnMergeBody 原「…归并前会自动备份。」→「…；**本次归并不会自动创建备份**。」
+- 登记：新增 src/features/library/knownCopyMismatches.ts 的 LIBRARY_KNOWN_COPY_MISMATCHES
+  （库页原无此清单；config.ts 已触 300 行预算故独立成文件并 re-export）。登记 3 项 + 1 项越界待办：
+  ①mergeAutoBackup ②cnMergeAutoBackup（已修，auditLine 218/220）③mergeBackingUpStage（CN 进度表仍留
+  backing_up→「正在备份数据…」映射，但后端从不发该阶段，属不可达映射）④mergeAutoBackupOutsideScope
+  （同根因但超出本票边界：src/utils/safeUiError.ts:645 与 docs/GUIDE.md:236 仍写「归并/合并前会自动备份」）。
+- 测试：libraryPage 归并例补「含新句、不含旧两句」；libraryRegistry 新增 2 例（两句文案契约 + 登记表
+  行号/键名对齐、越界项留痕）。
+
+**#28 环境页收编能力值（WB）——改 absent**
+
+- 事实：environment/config.ts 的 WB 登记 incorporate="cwd-merge"，但 WB 收编实际在**库页**
+  （workbuddy_library_commands.rs:385 merge_workbuddy_cwd_projects），环境页恒零规模
+  （assembleEnvironment.tsx WB 支 incorporateScaleOf 恒 EMPTY_INCORPORATE_SCALE）——把库页能力错登到环境页。
+- 改动：WB incorporate: "absent"（枚举加 "absent"；"none" 专留未登记产品 fail-closed，与 library.archive
+  同约定）。TRAE 仍 "single-transaction"（环境页唯一收编入口在 traeEnvironment.ts 的
+  caps.incorporate === "single-transaction" 判定后）。环境页因此不再出现收编入口。
+- 测试：新增 1 例「WB 环境页不渲染收编入口」——断言 env-incorporate-entry / env-incorporate-<id> /
+  incorporate-dialog 与「归入当前账号」文案均不出现，并锁能力档 workbuddy=absent / trae_cn=single-transaction；
+  failClosedProducts 补「未登记产品 incorporate 仍 none」。
+
+**未改后端**：核实后与审计一致（保留开关无生产裁剪、归并 backup_path 恒空），故未动 Rust。
 
 ### K-03 合并页与旧页面的三处表现差异（P4c-9a，2026-10-23，**判定可放弃，已闭环**）
 

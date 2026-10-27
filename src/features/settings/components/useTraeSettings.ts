@@ -1,29 +1,29 @@
 import { useEffect, useState } from "react";
 import type { AutoCheckinStatusDto } from "../../../types/account_switch";
-import type { BackupRetentionDto, MasterBackupChainDto } from "../../../types/masterLibrary";
+import type { MasterBackupChainDto } from "../../../types/masterLibrary";
 import {
-  readAutoCheckinStatus, readBackupRetention, readMasterBackupChain,
+  readAutoCheckinStatus, readMasterBackupChain,
 } from "../../../platform/settings";
 import { notify } from "../../../platform/notify";
 import type { SettingsSnapshotOf } from "../registry";
 import { useSlot, type SettingsPageData } from "./useSettings";
 import {
-  changeTraeLocation, createTraeBackup, restoreTraeBackup, saveTraeAuto, saveTraeRetention,
+  changeTraeLocation, createTraeBackup, restoreTraeBackup, saveTraeAuto,
 } from "./settingsActionsTrae";
 import type { LocationDialogState, SettingsActions, SettingsReadOutcome } from "./settingsTypes";
 
 /**
- * TRAE 设置页读取与动作 hook（P4f-5）：自动签到 / 备份链 / 保留三路独立读取（逐路代次守卫，旧
- * TraeSettingsVariant L84-131）+ 五条动作（旧 L136-258，命令经 platform/settings）。
+ * TRAE 设置页读取与动作 hook（P4f-5）：自动签到 / 备份链两路独立读取（逐路代次守卫，旧
+ * TraeSettingsVariant L84-131）+ 四条动作（旧 L136-258，命令经 platform/settings）。
  * 本层只管忙碌位、弹层开关与刷新时机。
+ * FIX-COPYSYNC：原「保留」第三路读取与 changeRetention 动作随保留档位开关退役一并删除。
  *
- * FIX-7（Standards M-9）：三路读取失败**不再 `.catch(() => undefined)` 静默**——失败保留上次读到的
+ * FIX-7（Standards M-9）：读取失败**不再 `.catch(() => undefined)` 静默**——失败保留上次读到的
  * 数据（不清空，不伪装成「尚未读到」），并 notify.error 如实报因；动作路径的刷新失败原样抛回，
  * 保存成功但重读失败时仍报「保存失败」，绝不把读失败报成成功。
  */
 const READ_FAILURE = {
   auto: "自动签到设置暂时不可读取，请稍后重试。",
-  retention: "备份清理设置暂时不可读取，请稍后重试。",
   chain: "备份链暂时不可读取，请稍后重试。",
 } as const;
 const PREFIX = "TRAE";
@@ -37,20 +37,13 @@ export function useTraeSettings(active: boolean): SettingsPageData {
   const [auto, loadAuto] = useSlot<AutoCheckinStatusDto>(active);
   // 链槽允许 null 值：读取失败保留上次值（首次失败即 null → 可插拔降级，与「尚未读到」同形但已上屏报因）。
   const [chain, loadChain] = useSlot<MasterBackupChainDto | null>(active);
-  const [retention, loadRetention] = useSlot<BackupRetentionDto>(active);
   const [includeCredentials, setIncludeCredentials] = useState(false);
   const [busyAuto, setBusyAuto] = useState(false);
   const [busyCreate, setBusyCreate] = useState(false);
-  const [busyRetention, setBusyRetention] = useState(false);
   const [restoreStamp, setRestoreStamp] = useState<number | null>(null);
   const [busyRestore, setBusyRestore] = useState(false);
   const [location, setLocation] = useState<LocationDialogState | null>(null);
-  // 三路各读一次（旧实现：保留独立一效、签到与链同效）；页面失活即不发起。
-  useEffect(() => {
-    if (!active) return;
-    void loadRetention(readBackupRetention, READ_FAILURE.retention)
-      .then((outcome) => announce(outcome, READ_FAILURE.retention));
-  }, [active, loadRetention]);
+  // 两路各读一次（旧实现签到与链同效；保留一路已随开关退役）；页面失活即不发起。
   useEffect(() => {
     if (!active) return;
     void loadAuto(readAutoCheckinStatus, READ_FAILURE.auto)
@@ -67,7 +60,6 @@ export function useTraeSettings(active: boolean): SettingsPageData {
   const io = {
     reloadAuto: () => requireRead(loadAuto(readAutoCheckinStatus, READ_FAILURE.auto)),
     reloadChain: () => requireRead(loadChain(readMasterBackupChain, READ_FAILURE.chain)),
-    reloadRetention: () => requireRead(loadRetention(readBackupRetention, READ_FAILURE.retention)),
   };
   const actions: SettingsActions = {
     toggleAuto: (enabled) => {
@@ -99,23 +91,15 @@ export function useTraeSettings(active: boolean): SettingsPageData {
       },
     }),
     toggleCredentials: setIncludeCredentials,
-    changeRetention: (enabled) => {
-      if (retention === null || busyRetention) return;
-      setBusyRetention(true);
-      void saveTraeRetention(enabled, retention.keep, io).finally(() => setBusyRetention(false));
-    },
     retry: () => { void loadChain(readMasterBackupChain, READ_FAILURE.chain).then((outcome) => announce(outcome, READ_FAILURE.chain)); },
   };
-  // 忙碌动作 id：创建按钮据此改词「备份中…」，保留下拉据此禁用（旧 L338/L414 两个独立 busy）。
-  const busyIds = [
-    ...(busyCreate ? ["master-backup-create"] : []),
-    ...(busyRetention ? ["backup-retention-enabled-select"] : []),
-  ];
+  // 忙碌动作 id：创建按钮据此改词「备份中…」（旧 L414 的 busy；保留块的独立 busy 已随开关退役）。
+  const busyIds = [...(busyCreate ? ["master-backup-create"] : [])];
   // FIX-12b：按产品构造判别联合的合法一支（productId 与载荷键同名同值），不再由页面拼装。
   const snapshot: SettingsSnapshotOf<"trae_cn"> = {
     productId: "trae_cn",
     trae: {
-      autoCheckin: auto, backupChain: chain, retention, includeCredentials,
+      autoCheckin: auto, backupChain: chain, includeCredentials,
       busy: { autoCheckin: busyAuto, backupCreate: busyCreate, location: location?.busy === true, restore: busyRestore },
     },
   };

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { EnvironmentPage } from "../src/features/environment/EnvironmentPage";
+import { envCapabilitiesFor } from "../src/features/environment/config";
 import { installFakeInvoke, mockRoute, resetRoutes } from "./helpers/fakeInvoke";
 /**
  * 环境页测试（P4d-8b-2a）：旧 tests/EnvironmentPage.test.tsx（38 例）+ WorkBuddyPages.test.tsx 的
@@ -350,6 +351,26 @@ describe("WorkBuddy 环境页（只读状态卡，无启停）", () => {
     expect(screen.queryByTestId("env-master-launch")).not.toBeInTheDocument(); expect(screen.queryByTestId("env-master-close")).not.toBeInTheDocument();
     expect(screen.getByTestId("workbuddy-env-multi-pending")).toBeInTheDocument(); expect(screen.getByTestId("env-create-entry")).toBeDisabled();
   });
+  // FIX-COPYSYNC（原 DIFF-1 #28）：WB 的 cwd 归并在库页（workbuddy_library_commands.rs L385），
+  // 环境页恒零规模——能力表原登记 "cwd-merge" 把库页能力错登到环境页。本例守「环境页不出现收编入口」，
+  // 并直接锁能力档值，防止再次把库页能力登记回环境页。
+  it("FIX-COPYSYNC：WB 环境页不渲染收编入口（能力档 absent，库页归并不冒充环境页收编）", async () => {
+    mockRoute("get_workbuddy_session_health", () => wbSession);
+    mockRoute("check_workbuddy_login_health", () => ({ status: "active", live_status: "verified" }));
+    mockRoute("get_workbuddy_probe_info", () => wbProbe);
+    await mountWorkbuddy();
+
+    expect(screen.queryByTestId("env-incorporate-entry")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("env-incorporate-env-x1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("incorporate-dialog")).not.toBeInTheDocument();
+    // 环境页整页都不含「归入当前账号」入口（WB 收编只在库页，锚点是库页的 wb-* 家族）。
+    expect(screen.queryByText("一键归入当前账号")).not.toBeInTheDocument();
+    expect(screen.queryByText("归入当前账号")).not.toBeInTheDocument();
+    // 能力档：absent = 已登记但环境页无该能力（none 专留未登记产品）。
+    expect(envCapabilitiesFor("workbuddy").incorporate).toBe("absent");
+    expect(envCapabilitiesFor("trae_cn").incorporate).toBe("single-transaction");
+  });
+
   it("探针降级：客户端未运行 → 运行态与版本/路径如实显示未知", async () => {
     mockRoute("get_workbuddy_session_health", () => ({ ...wbSession, status: "access_expired", access_expires_at_unix_seconds: 0, refresh_expires_at_unix_seconds: 0, captured_in_pool: false }));
     mockRoute("check_workbuddy_login_health", () => ({ status: "access_expired", live_status: "client_offline" }));
