@@ -118,12 +118,20 @@ pub struct WorkBuddyGrowthTask {
 impl WorkBuddyGrowthTask {
     /// 本任务当前可领。
     ///
-    /// 判定依据是**服务端按钮文案**而非 accept_status（见字段注释）：已完成且未
-    /// claimed 才算可领。两者都不满足时一律不可领（不臆断）。
+    /// **2026-10-27 真机取证（两次踩坑后定案）**：
+    /// - accept_status 从不出现 "completed"（19 条里 18 个 not_accepted、1 个 claimed）；
+    /// - claimed_button_text 是**按钮文案**（"已完成" / "查看详情" / "领取更多" / 缺省），
+    ///   有 10 个任务标着"已完成"但服务端 claim 一律回 `{"code":400,"msg":"task not completed"}`；
+    /// - **只有 progress 才是完成度**：真实数据里仅已完成的 first_buddy 带
+    ///   `{"current":1,"target":1}`，其余 18 条 progress 均为 null。
+    ///
+    /// 故判定 = 未锁 + 非 claimed + progress 达标（target>0 且 current>=target）。
+    /// 拿不准的一律判不可领——宁可少报，不可把"没完成"报成"可领"再被服务端打回。
     pub fn is_claimable(&self) -> bool {
         !self.locked
             && !matches!(self.accept_status, WorkBuddyTaskAcceptStatus::Claimed)
-            && self.claimed_button_text.trim() == "已完成"
+            && self.progress_target > 0
+            && self.progress_current >= self.progress_target
     }
 }
 
@@ -383,7 +391,7 @@ fn parse_tasks(data: &Value) -> Result<Vec<WorkBuddyGrowthTask>, WorkBuddyGrowth
 mod claimable_real_payload_tests {
     use super::*;
 
-    fn task(code: &str, accept: &str, button: &str, reward: u32, locked: bool) -> WorkBuddyGrowthTask {
+    fn task(code: &str, accept: &str, button: &str, reward: u32, locked: bool, cur: u32, tgt: u32) -> WorkBuddyGrowthTask {
         WorkBuddyGrowthTask {
             task_code: code.to_string(),
             title: code.to_string(),
@@ -391,57 +399,60 @@ mod claimable_real_payload_tests {
             reward_credit: reward,
             reward_energy: 0,
             accept_status: WorkBuddyTaskAcceptStatus::parse(accept),
-            progress_current: 0,
-            progress_target: 0,
+            progress_current: cur,
+            progress_target: tgt,
             locked,
             claimed_button_text: button.to_string(),
         }
     }
 
-    /// 真实形状：not_accepted + 按钮「已完成」= 可领。
+    /// 真实形状：progress 达标才算完成（accept_status 恒为 not_accepted）。
     #[test]
-    fn not_accepted_with_done_button_is_claimable() {
-        let t = task("playbook_prompt", "not_accepted", "已完成", 100, false);
-        assert!(t.is_claimable(), "accept_status=not_accepted 但按钮「已完成」必须算可领");
+    fn progress_reached_is_claimable() {
+        let t = task("first_buddy", "not_accepted", "已完成", 300, false, 1, 1);
+        assert!(t.is_claimable(), "progress 1/1 必须算可领");
     }
 
-    /// 已领过（accept_status=claimed）不可再领。
+    /// 按钮写「已完成」但 progress 为 null（0/0）→ **不可领**。
+    /// 这是真机踩到的坑：服务端对这类任务一律回 task not completed。
+    #[test]
+    fn done_button_without_progress_is_not_claimable() {
+        let t = task("playbook_prompt", "not_accepted", "已完成", 100, false, 0, 0);
+        assert!(!t.is_claimable(), "没有 progress 就不能算完成（服务端会回 400）");
+    }
+
+    /// progress 未达标不可领。
+    #[test]
+    fn partial_progress_is_not_claimable() {
+        let t = task("x", "not_accepted", "查看详情", 100, false, 2, 5);
+        assert!(!t.is_claimable());
+    }
+
+    /// 已领过不可再领。
     #[test]
     fn claimed_task_is_not_claimable() {
-        let t = task("first_buddy", "claimed", "已完成", 300, false);
-        assert!(!t.is_claimable(), "claimed 不得重复计入可领");
+        let t = task("first_buddy", "claimed", "已完成", 300, false, 1, 1);
+        assert!(!t.is_claimable(), "claimed 不得重复计入");
     }
 
-    /// 未完成的按钮文案（查看详情 / 领取更多 / 缺省）都不可领。
-    #[test]
-    fn unfinished_buttons_are_not_claimable() {
-        for button in ["查看详情", "领取更多", ""] {
-            let t = task("x", "not_accepted", button, 100, false);
-            assert!(!t.is_claimable(), "按钮「{button}」不应算可领");
-        }
-    }
-
-    /// 锁定任务即使按钮「已完成」也不可领。
+    /// 锁定任务即使 progress 达标也不可领。
     #[test]
     fn locked_task_is_not_claimable() {
-        let t = task("x", "not_accepted", "已完成", 100, true);
-        assert!(!t.is_claimable(), "locked 必须排除");
+        let t = task("x", "not_accepted", "已完成", 100, true, 1, 1);
+        assert!(!t.is_claimable());
     }
 
-    /// 真实 19 条任务形状的可领合计：10 个「已完成」未 claimed，合计 1000。
+    /// 真实 19 条数据形状：只有 first_buddy 达标且已 claimed → 可领合计 0。
     #[test]
-    fn real_payload_claimable_sum_matches_expected() {
+    fn real_payload_has_zero_claimable() {
         let tasks = vec![
-            task("playbook_prompt", "not_accepted", "已完成", 100, false),
-            task("RichMeow_Chat", "not_accepted", "已完成", 100, false),
-            task("Library_read", "not_accepted", "已完成", 100, false),
-            task("Expert_lighthouse", "not_accepted", "查看详情", 100, false),
-            task("Hp_Appearance", "not_accepted", "领取更多", 100, false),
-            task("first_buddy", "claimed", "已完成", 300, false),
-            task("WorkBuddy_Valorant", "not_accepted", "", 100, false),
+            task("playbook_prompt", "not_accepted", "已完成", 100, false, 0, 0),
+            task("RichMeow_Chat", "not_accepted", "已完成", 100, false, 0, 0),
+            task("Expert_lighthouse", "not_accepted", "查看详情", 100, false, 0, 0),
+            task("first_buddy", "claimed", "已完成", 300, false, 1, 1),
         ];
         let sum: u32 = tasks.iter().filter(|t| t.is_claimable()).map(|t| t.reward_credit).sum();
-        assert_eq!(sum, 300, "3 个「已完成」未 claimed × 100 = 300");
+        assert_eq!(sum, 0, "真实数据里唯一达标的已被领取，可领必须为 0");
     }
 }
 
