@@ -305,9 +305,17 @@ pub struct WorkBuddyResourceBalance {
 /// 仅累加有限且 >0 的项；`CapacityType=4` 切片资源回退 SlicePeriod 精确
 /// 字段（Remain/Size）而非 Cycle* 常规字段。
 pub fn parse_resource_balance(data: &serde_json::Value) -> WorkBuddyResourceBalance {
+    // 服务端把容量字段序列化为**字符串**（"1400" / "603.03000072"），
+    // 个别版本可能是数字。as_f64() 对 Value::String 返回 None，旧实现因此把
+    // 每份额度都算成 0 → 界面恒显示「余额查询失败」（2026-10-27 真机取证）。
+    // 两种形态都接受：字符串先 parse，数字直接取。
     let positive = |value: Option<serde_json::Value>| -> u64 {
-        value
-            .and_then(|value| value.as_f64())
+        let number = match value {
+            Some(serde_json::Value::Number(number)) => number.as_f64(),
+            Some(serde_json::Value::String(text)) => text.trim().parse::<f64>().ok(),
+            _ => None,
+        };
+        number
             .filter(|value| value.is_finite() && *value > 0.0)
             .map(|value| value as u64)
             .unwrap_or(0)
@@ -1530,6 +1538,33 @@ mod tests {
 
     /// 空包/缺字段/非正值（sumSummaryCapacity 仅累加有限且 >0 的项）。
     #[test]
+    /// 2026-10-27 真机取证：服务端把容量字段序列化为**字符串**。
+    /// 旧实现用 as_f64() 对 Value::String 返回 None → 每份额度算 0 → 界面恒显示
+    /// 「余额查询失败」。本用例锁死「字符串与数字两种形态都能解析」。
+    #[test]
+    fn resource_balance_parses_string_capacities_from_real_payload() {
+        let data = serde_json::json!({
+            "Packages": [
+                {"PackageCode": "a", "CycleTotalCapacity": "1400", "CycleRemainCapacity": "1400"},
+                {"PackageCode": "b", "CycleTotalCapacity": "500", "CycleRemainCapacity": "0"},
+                {"PackageCode": "c", "CycleTotalCapacity": "1500", "CycleRemainCapacity": "603.03000072"}
+            ]
+        });
+        let balance = parse_resource_balance(&data);
+        assert_eq!(balance.credits_balance, 2003, "字符串容量必须解析：1400 + 0 + 603.03");
+        assert_eq!(balance.credits_total, 3400, "字符串总量必须解析：1400 + 500 + 1500");
+    }
+
+    #[test]
+    fn resource_balance_parses_numeric_capacities_too() {
+        let data = serde_json::json!({
+            "Packages": [{"CycleTotalCapacity": 1200, "CycleRemainCapacity": 800}]
+        });
+        let balance = parse_resource_balance(&data);
+        assert_eq!(balance.credits_balance, 800, "数字形态仍须支持（不同版本可能不同）");
+        assert_eq!(balance.credits_total, 1200);
+    }
+
     fn resource_balance_empty_and_non_positive_are_zero() {
         assert_eq!(parse_resource_balance(&serde_json::json!({})), WorkBuddyResourceBalance::default(), "缺 Packages");
         assert_eq!(

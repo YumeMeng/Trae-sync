@@ -53,7 +53,9 @@ const WB_CREDITS = "workbuddy-detail-credits"; // WB 余额四态（逐字）：
 const wbBalance = (o: WorkBuddyCheckinAccountStatusDto | null): Row => (o === null ? [WB_CREDITS, "积分余额", "未获取"]
   : o.error !== null ? [WB_CREDITS, "积分余额", "查询失败（签到状态读取失败）", "warn"]
   : o.credits_balance !== null ? [WB_CREDITS, "积分余额", String(o.credits_balance)]
-  : [WB_CREDITS, "积分余额", o.balance_error === null ? "余额查询失败" : `余额查询失败（${safeUiErrorMessage(o.balance_error, "请稍后刷新。")}）`, "warn"]);
+  // balance_error 为 null 表示「余额查询本身没报错，但没拿到数值」——不能因此谎报失败原因；
+  // 有错误码才带原因（2026-10-27：原三元写反，无错时也硬贴「余额查询失败」）。
+  : [WB_CREDITS, "积分余额", o.balance_error === null ? "余额未获取" : `余额查询失败（${safeUiErrorMessage(o.balance_error, "请稍后刷新。")}）`, "warn"]);
 const wbMetric = (o: WorkBuddyCheckinAccountStatusDto | null, id: string, label: string, pick: (row: WorkBuddyCheckinAccountStatusDto) => string | null): Row => // 整行失败=查询失败，未读到=未获取
   (o === null ? [id, label, "未获取"] : o.error !== null ? [id, label, "查询失败", "warn"] : [id, label, pick(o) ?? "未获取"]);
 const wbParticipation = (on: boolean | null): Field => (on === null
