@@ -1059,3 +1059,35 @@
   justify-items: start;
   margin-top: 10px;
 }
+
+/* FIX-POOL-BAD：池容器里读不出来的记录提示（琥珀语义：需处理，非错误）。
+   坏记录不是账号，不进列表；这里只如实报告，不提供「删除」动作。 */
+.account-center__skipped {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin: 10px 0 12px;
+  padding: 11px 13px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--radius-control);
+  background: var(--warn-soft-bg);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.account-center__skipped strong {
+  display: block;
+  font-weight: 700;
+}
+
+.account-center__skipped p {
+  margin: 3px 0 0;
+  color: var(--text-2);
+}
+
+.account-center__skipped-files {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  word-break: break-all;
+}

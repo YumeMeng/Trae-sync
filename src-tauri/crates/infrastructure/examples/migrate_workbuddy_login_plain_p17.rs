@@ -41,7 +41,12 @@ fn main() -> ExitCode {
 
     let store = WorkBuddyLoginStore::new(&root);
     match store.list() {
-        Ok(summaries) => println!("迁移前可读容器：{} 个", summaries.len()),
+        Ok(listing) => {
+            println!("迁移前可读容器：{} 个", listing.summaries.len());
+            for skipped in &listing.skipped {
+                println!("  跳过（不清理）：{} — {}", skipped.file_name, skipped.reason.code());
+            }
+        }
         Err(_) => println!("迁移前清单读取失败（损坏文件将在迁移中记录）"),
     }
 
@@ -63,7 +68,7 @@ fn main() -> ExitCode {
     }
 
     match store.list() {
-        Ok(summaries) => println!("迁移后可读容器：{} 个", summaries.len()),
+        Ok(listing) => println!("迁移后可读容器：{} 个", listing.summaries.len()),
         Err(_) => {
             eprintln!("中止：迁移后清单读取失败");
             return ExitCode::FAILURE;

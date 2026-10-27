@@ -3,9 +3,10 @@
  * 判定时刻与忙碌态由快照注入；徽章经 deriveWorkBuddyPoolLoginState 求态；能力只读 accountCapabilitiesFor("workbuddy")。
  */
 import { deriveWorkBuddyPoolLoginState, type LoginSlotState } from "../../components/StatusBadges";
-import type { WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto, WorkBuddyCheckinParticipationDto, WorkBuddySessionHealthDto } from "../../types/product";
+import type { WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto, WorkBuddyCheckinParticipationDto, WorkBuddySessionHealthDto, WorkBuddySkippedRecordDto,
+} from "../../types/product";
 import { workbuddyDisplayName } from "../../utils/accountDisplay";
-import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountBadgeView, type AccountMetricView, type AccountRowView, type AccountsEmptyView, type AccountsFiltersView, type AccountsOptionView, type AccountsView, type AccountTone } from "./config";
+import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountBadgeView, type AccountMetricView, type AccountRowView, type AccountsEmptyView, type AccountsFiltersView, type AccountsOptionView, type AccountsView, type AccountsSkippedRecordsView, type AccountTone } from "./config";
 
 /**
  * 归档筛选档键（FIX-10，DIFF-1 #10）：后端 workbuddy_commands.rs 明确「归档过滤由前端执行」，
@@ -31,6 +32,8 @@ export interface WorkBuddyAccountsBusy {
 export interface WorkBuddyAccountsSnapshot {
   readonly sessionHealth: WorkBuddySessionHealthDto | null; // get_workbuddy_session_health；null = 未读到
   readonly pool: readonly WorkBuddyAccountEntryDto[]; // list_workbuddy_accounts（档案字段全量，归档不预过滤）
+  /** FIX-POOL-BAD：池容器里读不出来而被跳过的记录（只报告，不进账号列表）。 */
+  readonly skippedRecords?: readonly WorkBuddySkippedRecordDto[];
   readonly checkinOverview: readonly WorkBuddyCheckinAccountStatusDto[]; // get_workbuddy_checkin_overview（逐账号余额面）
   /** 自动签到参与集（list_workbuddy_checkin_accounts；矩阵 #46）：null/缺省 = 未读到 → 详情页给中性说明。 */
   readonly participation?: readonly WorkBuddyCheckinParticipationDto[] | null;
@@ -193,6 +196,19 @@ const FILTERED_EMPTY: Record<"active" | "archived", AccountsEmptyView> = {
 };
 
 /** 快照 → 账号页视图模型（纯函数：同一快照恒得同一视图）。 */
+/** FIX-POOL-BAD：被跳过的池记录提示（null = 全部正常）。 */
+function skippedRecordsFor(snapshot: WorkBuddyAccountsSnapshot): AccountsSkippedRecordsView | null {
+  const skipped = snapshot.skippedRecords ?? [];
+  if (skipped.length === 0) return null;
+  return {
+    count: skipped.length,
+    fileNames: skipped.map((record) => record.file_name),
+    title: `有 ${skipped.length} 个账号记录无法读取`,
+    description: "这些记录不是账号，未计入上方列表。可能是保存时中断或文件损坏；在客户端重新登录该账号后再保存即可修复。文件不会被自动删除。",
+    testId: "account-center__skipped-records",
+  };
+}
+
 export function buildWorkBuddyAccountsView(snapshot: WorkBuddyAccountsSnapshot): AccountsView {
   // 排序：added=池原序（注册表顺序）；name=展示名本地化比较（旧 L347-350）。
   const sorted = snapshot.sort === "name"
@@ -215,5 +231,7 @@ export function buildWorkBuddyAccountsView(snapshot: WorkBuddyAccountsSnapshot):
       ? FILTERED_EMPTY[snapshot.filter] : EMPTY,
     // 详情分区（旧 WorkBuddyAccountDetail 六区）归 P4c-7，本 builder 不臆造。
     detail: [],
+    // FIX-POOL-BAD：池容器里读不出来的记录如实提示（坏记录不是账号，不进 rows）。
+    skippedRecords: skippedRecordsFor(snapshot),
   };
 }

@@ -56,7 +56,7 @@ const WB_GROUPS = [{ cwd: "D:\\work\\proj-a", escaped_dir: "d--work-proj-a", ses
 function wbRoutes(groups: () => unknown = () => WB_GROUPS) {
   mockRoute("get_workbuddy_library_stats", () => ({ account_count: 1, session_count: 2, soft_deleted_session_count: 0, project_count: 1, projects_dir_bytes: 2048, last_active_unix_seconds: NOW - 60 }));
   mockRoute("get_workbuddy_library_history", groups);
-  mockRoute("list_workbuddy_accounts", () => [{ profile_id: "wb-1", account_id: "uid-1", screen_name: "甲账号", domain: "x", access_token_expires_at_unix_seconds: 1, refresh_token_expires_at_unix_seconds: 1, minted_at_unix_seconds: 1, last_updated_at_unix_seconds: 1 }]);
+  mockRoute("list_workbuddy_accounts", () => ({ accounts: [{ profile_id: "wb-1", account_id: "uid-1", screen_name: "甲账号", domain: "x", access_token_expires_at_unix_seconds: 1, refresh_token_expires_at_unix_seconds: 1, minted_at_unix_seconds: 1, last_updated_at_unix_seconds: 1 }], skipped_records: [] }));
   mockRoute("get_workbuddy_session_messages", () => ({ session_id: "s-1", skipped_lines: 0, body_missing: false,
     messages: [{ index: 0, kind: "message", role: "user", timestamp_unix_ms: 1760000000000, text: "你好" },
       { index: 1, kind: "message", role: "assistant", timestamp_unix_ms: 1760000001000, text: "你好，有什么可以帮你？" }] }));

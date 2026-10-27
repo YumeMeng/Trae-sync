@@ -39,7 +39,7 @@ function installBaseRoutes(): void {
     status: "active", uid: "acct-wb1", uin: "10001", domain: "workbuddy.example", captured_in_pool: true,
     access_expires_at_unix_seconds: NOW + 10 * DAY, refresh_expires_at_unix_seconds: NOW + 100 * DAY,
   }));
-  mockRoute("list_workbuddy_accounts", () => [wbAccount("wb1", "WB 账号甲")]);
+  mockRoute("list_workbuddy_accounts", () => ({ accounts: [wbAccount("wb1", "WB 账号甲")], skipped_records: [] }));
   mockRoute("get_workbuddy_checkin_overview", () => [{
     profile_id: "wb1", screen_name: "WB 账号甲", today_checked_in: true, streak_days: 3, daily_credit: 200,
     total_credits: 600, credits_balance: 1234, credits_total: 2000, balance_error: null,

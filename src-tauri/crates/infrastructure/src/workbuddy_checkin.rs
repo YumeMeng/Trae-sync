@@ -686,7 +686,7 @@ pub fn renew_pool_record(
     store: &WorkBuddyLoginStore,
     now_unix: u64,
 ) -> Result<WorkBuddyRenewalOutcome, WorkBuddyPoolError> {
-    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyPoolError::StoreIo)?;
     let summary = summaries.first().ok_or(WorkBuddyPoolError::PoolEmpty)?;
     let mut record = store
         .load(&summary.profile_id, &summary.account_id)
@@ -726,7 +726,7 @@ pub fn renew_pool_record_forced(
     store: &WorkBuddyLoginStore,
     now_unix: u64,
 ) -> Result<WorkBuddyRenewalOutcome, WorkBuddyPoolError> {
-    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyPoolError::StoreIo)?;
     let summary = summaries.first().ok_or(WorkBuddyPoolError::PoolEmpty)?;
     renew_pool_profile_forced(http, store, &summary.profile_id, now_unix)
 }
@@ -736,7 +736,7 @@ fn load_pool_record(
     store: &WorkBuddyLoginStore,
     profile_id: &str,
 ) -> Result<WorkBuddyLoginRecord, WorkBuddyPoolError> {
-    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyPoolError::StoreIo)?;
     let summary = summaries
         .iter()
         .find(|summary| summary.profile_id == profile_id)
@@ -916,7 +916,7 @@ pub fn renew_current_account_with(
     current_uid: &str,
     now_unix: u64,
 ) -> Result<(WorkBuddyLoginSummary, WorkBuddyRenewalOutcome), WorkBuddyPoolError> {
-    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyPoolError::StoreIo)?;
     let summary = locate_current_account(&summaries, current_uid)
         .ok_or(WorkBuddyPoolError::CurrentAccountNotInPool)?;
     let mut record = store
@@ -969,7 +969,7 @@ pub fn open_session_from_pool(
     let http = pool_http();
     let store = WorkBuddyLoginStore::new(login_root.to_path_buf());
     let renewal = renew_pool_record(&http, &store, now_unix)?;
-    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyPoolError::StoreIo)?;
     let summary = summaries.first().ok_or(WorkBuddyPoolError::PoolEmpty)?;
     let record = store
         .load(&summary.profile_id, &summary.account_id)
@@ -986,7 +986,7 @@ pub fn open_session_from_pool_forced(
     let http = pool_http();
     let store = WorkBuddyLoginStore::new(login_root.to_path_buf());
     let renewal = renew_pool_record_forced(&http, &store, now_unix)?;
-    let summaries = store.list().map_err(|_| WorkBuddyPoolError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyPoolError::StoreIo)?;
     let summary = summaries.first().ok_or(WorkBuddyPoolError::PoolEmpty)?;
     let record = store
         .load(&summary.profile_id, &summary.account_id)
@@ -1112,7 +1112,7 @@ pub fn verify_capture_renewal(
         .map_err(|error| WorkBuddyRenewalVerifyError::Snapshot(error.code().to_string()))?;
     let profile_id = WorkBuddyLoginRecord::profile_id_for(&snapshot.uid);
     // 2) 按当前登录账号定位池记录；无记录 → 信封检测分支优先（诚实报因）。
-    let summaries = store.list().map_err(|_| WorkBuddyRenewalVerifyError::StoreIo)?;
+    let summaries = store.list_summaries().map_err(|_| WorkBuddyRenewalVerifyError::StoreIo)?;
     let summary = summaries
         .iter()
         .find(|summary| summary.profile_id == profile_id);
@@ -2019,7 +2019,7 @@ mod tests {
     fn locate_current_account_matches_by_account_id() {
         let temp = tempfile::tempdir().unwrap();
         let store = multi_account_pool(temp.path(), &["uid-1", "uid-2", "uid-3"]);
-        let summaries = store.list().unwrap();
+        let summaries = store.list_summaries().unwrap();
         assert_eq!(
             locate_current_account(&summaries, "uid-2").map(|summary| summary.account_id),
             Some("uid-2".to_string())

@@ -104,7 +104,7 @@ fn main() {
     };
     // 目标 token：账号池记录（load 返回的明文只存在于本进程内存）。
     let store = WorkBuddyLoginStore::new(login_root);
-    let summaries = store.list().expect("账号池清单不可读");
+    let summaries = store.list_summaries().expect("账号池清单不可读");
     let summary = summaries
         .iter()
         .find(|summary| &summary.profile_id == profile_id)

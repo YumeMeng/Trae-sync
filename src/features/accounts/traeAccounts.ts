@@ -194,5 +194,6 @@ export function buildTraeAccountsView(snapshot: TraeAccountsSnapshot): AccountsV
     empty: emptyFor(face, rows.length, total, snapshot.filter),
     // 详情分区（旧 AccountDetail 六区）归 P4c-7，本 builder 不臆造。
     detail: [],
+    skippedRecords: null,
   };
 }

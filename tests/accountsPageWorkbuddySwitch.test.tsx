@@ -45,7 +45,7 @@ function installBaseRoutes(): void {
     status: "active", uid: "uid-1", uin: "10001", domain: "workbuddy.example", captured_in_pool: true,
     access_expires_at_unix_seconds: NOW + 10 * DAY, refresh_expires_at_unix_seconds: NOW + 100 * DAY,
   }));
-  mockRoute("list_workbuddy_accounts", () => pool);
+  mockRoute("list_workbuddy_accounts", () => ({ accounts: pool, skipped_records: [] }));
   mockRoute("get_workbuddy_checkin_overview", () => []);
   mockRoute("list_workbuddy_checkin_accounts", () => []);
   mockRoute("preview_workbuddy_switch", () => ({

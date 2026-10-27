@@ -51,7 +51,8 @@ async function readWbCore(uidFilter: string, includeDeleted: boolean): Promise<P
   ]);
   if (groups.status === "rejected") throw groups.reason; // 主读取：抛错上交 load（旧 WB68-74 同口径）
   return { groups: groups.value, stats: stats.status === "fulfilled" ? stats.value : null,
-    accounts: accounts.status === "fulfilled" ? accounts.value : null };
+    // FIX-POOL-BAD：池回执改为 { accounts, skipped_records }，库页只用可读账号。
+    accounts: accounts.status === "fulfilled" ? accounts.value.accounts : null };
 }
 /** WB 库读取 hook：读命令 4 条 + 会话消息 1 条（首读 / 刷新 / 体检 / 消息三条独立代次链）。 */
 export function useWbLibrary(page: WbLibraryPageFields, options: WbLibraryOptions): WbLibraryReadResult {

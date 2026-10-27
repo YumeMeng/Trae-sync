@@ -160,12 +160,13 @@ pub(crate) fn get_workbuddy_session_health(
 #[tauri::command]
 pub(crate) fn list_workbuddy_accounts(
     state: State<AppState>,
-) -> Result<Vec<WorkBuddyAccountEntryDto>, String> {
+) -> Result<WorkBuddyAccountsListingDto, String> {
     ensure_login_real_mode_workbuddy(&state)?;
     let login_root = workbuddy_login_root(&state)?;
     let store = WorkBuddyLoginStore::new(login_root.clone());
     // P2-2：池清单 = 池容器 + 登录目录多份 .info 副本发现合并。
     // 已有账号不覆盖、只补缺失；同一账号多份取最新；坏副本跳过并计数。
+    // FIX-POOL-BAD：池容器里读不出来的记录随清单一起透出（只报告，不清理）。
     let merge = traesync_infrastructure::workbuddy_login_credential::merge_pool_with_session_copies(
         &store,
         DEFAULT_AUTH_ID,
@@ -175,17 +176,49 @@ pub(crate) fn list_workbuddy_accounts(
         traesync_infrastructure::workbuddy_account_profile::WorkBuddyAccountProfileStore::new(
             login_root,
         );
-    Ok(merge
-        .accounts
-        .iter()
-        .map(|account| {
-            workbuddy_account_entry(
-                &account.summary,
-                &profiles,
-                account.discovered_from.as_deref(),
-            )
-        })
-        .collect())
+    Ok(WorkBuddyAccountsListingDto {
+        accounts: merge
+            .accounts
+            .iter()
+            .map(|account| {
+                workbuddy_account_entry(
+                    &account.summary,
+                    &profiles,
+                    account.discovered_from.as_deref(),
+                )
+            })
+            .collect(),
+        skipped_records: merge
+            .skipped_records
+            .iter()
+            .map(|skipped| WorkBuddySkippedRecordDto {
+                file_name: skipped.file_name.clone(),
+                reason: skipped.reason.code().to_string(),
+            })
+            .collect(),
+    })
+}
+
+/// 账号清单回执（FIX-POOL-BAD）：可读账号 + 读不出来而被跳过的池记录。
+///
+/// 为什么把 skipped 单独一层而不是塞进每个账号条目：坏记录**不是账号**
+/// （没有可用的身份/令牌），冒充成账号会让用户以为多了一个可切换的号；
+/// 它只该出现在「有 N 个记录读不出来」这条提示里。
+#[derive(Debug, Serialize)]
+pub struct WorkBuddyAccountsListingDto {
+    /// 可读账号条目（档案字段全量，归档过滤由前端执行）。
+    pub accounts: Vec<WorkBuddyAccountEntryDto>,
+    /// 池容器里读不出来、被跳过的记录（文件名 + 原因码）；空数组 = 全部正常。
+    pub skipped_records: Vec<WorkBuddySkippedRecordDto>,
+}
+
+/// 一条被跳过的池记录（只报文件名与原因，不含任何文件内容或令牌）。
+#[derive(Debug, Serialize)]
+pub struct WorkBuddySkippedRecordDto {
+    /// 容器文件名（含 `.wbsess` 后缀；不含目录，避免把本机路径带进界面）。
+    pub file_name: String,
+    /// 原因码：`empty`（0 字节）/ `unparsable`（内容坏了）/ `unreadable`（读失败）。
+    pub reason: String,
 }
 
 /// WorkBuddy 账号条目（池摘要 + 档案旁表字段；不含任何令牌材料）。
@@ -247,7 +280,7 @@ fn pool_contains(
             account_id,
         );
     Ok(store
-        .list()
+        .list_summaries()
         .map_err(|_| "workbuddy_pool_invalid".to_string())?
         .iter()
         .any(|summary| summary.profile_id == profile_id))
@@ -316,7 +349,7 @@ fn account_entry_of(login_root: &Path, account_id: &str) -> Result<WorkBuddyAcco
             account_id,
         );
     let summary = store
-        .list()
+        .list_summaries()
         .map_err(|_| "workbuddy_pool_invalid".to_string())?
         .into_iter()
         .find(|summary| summary.profile_id == profile_id)
@@ -369,7 +402,7 @@ pub(crate) async fn purge_workbuddy_accounts(
             .collect();
         let store = WorkBuddyLoginStore::new(login_root.clone());
         let summaries = store
-            .list()
+            .list_summaries()
             .map_err(|_| "workbuddy_pool_invalid".to_string())?;
         let mut purged = Vec::new();
         let mut missing_accounts = Vec::new();
@@ -396,7 +429,7 @@ pub(crate) async fn purge_workbuddy_accounts(
             purged.clone()
         };
         let remaining_accounts = store
-            .list()
+            .list_summaries()
             .map_err(|_| "workbuddy_pool_invalid".to_string())?
             .len();
         Ok(WorkBuddyAccountsPurgeDto {
@@ -1109,7 +1142,7 @@ fn workbuddy_account_label(
     }
     // 池捕获昵称。
     let from_pool = WorkBuddyLoginStore::new(root.to_path_buf())
-        .list()
+        .list_summaries()
         .ok()
         .and_then(|summaries| {
             let profile_id =

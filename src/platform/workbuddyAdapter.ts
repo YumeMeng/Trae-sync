@@ -7,6 +7,7 @@ import type {
   WorkBuddyGrowthAccountDto,
   WorkBuddyGrowthClaimDto,
   WorkBuddyAccountEntryDto,
+  WorkBuddyAccountsListingDto,
   WorkBuddyAccountsPurgeDto,
   WorkBuddyLoginSummaryDto,
   WorkBuddyRefreshStatusDto,
@@ -56,13 +57,16 @@ export function checkWorkBuddyLoginHealth(): Promise<WorkBuddyDeepHealthDto> {
   return invoke<WorkBuddyDeepHealthDto>("check_workbuddy_login_health");
 }
 
-/** 读取工具账号池（workbuddy-login 容器脱敏清单）。 */
 /**
  * 账号池清单（P19.2④ 池摘要 + 档案旁表字段）：档案字段全量返回，归档
  * 过滤/标注由前端执行（与参与集同哲学）。
+ *
+ * FIX-POOL-BAD：回执从「账号数组」改为 `{ accounts, skipped_records }`——
+ * 池容器里读不出来的记录必须能被界面看见（此前被静默跳过，用户只看到少
+ * 了一个账号）。坏记录不进 accounts：它不是账号。
  */
-export function listWorkBuddyAccounts(): Promise<readonly WorkBuddyAccountEntryDto[]> {
-  return invoke<readonly WorkBuddyAccountEntryDto[]>("list_workbuddy_accounts");
+export function listWorkBuddyAccounts(): Promise<WorkBuddyAccountsListingDto> {
+  return invoke<WorkBuddyAccountsListingDto>("list_workbuddy_accounts");
 }
 
 // 任务 2（P2-345）死代码清理：原 `fetchWorkBuddyCheckinStatus`（workbuddy_checkin_status）

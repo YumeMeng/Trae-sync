@@ -201,6 +201,29 @@ export interface WorkBuddyLoginSummaryDto {
 }
 
 /**
+ * 一条读不出来而被跳过的池记录（FIX-POOL-BAD）：只有文件名与原因码，
+ * 不含任何文件内容或令牌。
+ */
+export interface WorkBuddySkippedRecordDto {
+  /** 容器文件名（含 .wbsess 后缀；不含目录）。 */
+  readonly file_name: string;
+  /** 原因码：empty（0 字节）/ unparsable（内容坏了）/ unreadable（读失败）。 */
+  readonly reason: string;
+}
+
+/**
+ * WorkBuddy 账号清单回执（FIX-POOL-BAD）：可读账号 + 读不出来而被跳过的池记录。
+ * 坏记录**不是账号**（没有可用身份/令牌），故不进 accounts——只出现在
+ * skipped_records 里，由账号页给一条可展开的提示。
+ */
+export interface WorkBuddyAccountsListingDto {
+  /** 可读账号条目（档案字段全量，归档过滤由前端执行）。 */
+  readonly accounts: readonly WorkBuddyAccountEntryDto[];
+  /** 被跳过的池记录；空数组 = 全部正常。 */
+  readonly skipped_records: readonly WorkBuddySkippedRecordDto[];
+}
+
+/**
  * WorkBuddy 账号条目（P19.2④ 池摘要 + 档案旁表字段；不含任何令牌材料）。
  * list_workbuddy_accounts 回执：档案字段**全量返回，归档过滤由前端执行**
  * （与参与集同哲学）。

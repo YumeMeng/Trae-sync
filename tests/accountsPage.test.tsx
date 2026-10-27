@@ -80,7 +80,7 @@ function installWorkbuddyRoutes(): void {
     status: "active", uid: "acct-wb1", uin: "10001", domain: "workbuddy.example", captured_in_pool: true,
     access_expires_at_unix_seconds: NOW + 10 * DAY, refresh_expires_at_unix_seconds: NOW + 100 * DAY,
   }));
-  mockRoute("list_workbuddy_accounts", () => [wbAccount("wb1", "WB 账号甲"), wbAccount("wb2", "备用号")]);
+  mockRoute("list_workbuddy_accounts", () => ({ accounts: [wbAccount("wb1", "WB 账号甲"), wbAccount("wb2", "备用号")], skipped_records: [] }));
   mockRoute("get_workbuddy_checkin_overview", () => [
     { profile_id: "wb1", screen_name: "WB 账号甲", today_checked_in: true, streak_days: 3, daily_credit: 200,
       total_credits: 600, credits_balance: 1234, credits_total: 2000, balance_error: null,
@@ -233,10 +233,10 @@ describe("账号页页面级集成（P4c-8b：渲染 + 交互）", () => {
   it("WB 归档筛选：在册档隐藏归档账号，已归档档只显示它", async () => {
     installWorkbuddyRoutes();
     // 池：一个在册（wb1）+ 一个已归档（wb2）。
-    mockRoute("list_workbuddy_accounts", () => [
+    mockRoute("list_workbuddy_accounts", () => ({ accounts: [
       wbAccount("wb1", "在册账号"),
       wbAccount("wb2", "归档账号", { archived: true }),
-    ]);
+    ], skipped_records: [] }));
     render(<AccountsPage active={true} productId="workbuddy" />);
     await screen.findByTestId("workbuddy-pool-card-wb1");
 
@@ -265,7 +265,7 @@ describe("账号页页面级集成（P4c-8b：渲染 + 交互）", () => {
   // 且仍给过滤控件（用户能切回去），锚点与真空态可分。
   it("WB 归档筛选：在册档无命中给过滤空态，不谎称没有账号", async () => {
     installWorkbuddyRoutes();
-    mockRoute("list_workbuddy_accounts", () => [wbAccount("wb1", "归档账号", { archived: true })]);
+    mockRoute("list_workbuddy_accounts", () => ({ accounts: [wbAccount("wb1", "归档账号", { archived: true })], skipped_records: [] }));
     render(<AccountsPage active={true} productId="workbuddy" />);
     await screen.findByTestId("workbuddy-pool-card-wb1");
 
@@ -311,7 +311,7 @@ describe("账号页页面级集成（P4c-8b：渲染 + 交互）", () => {
   //（主行动只在页头 workbuddy-add-account-button）；此处断言现状，不为通过而改 src/。
   it("WB 空态：空态卡在册但卡内无主行动（现状）", async () => {
     installWorkbuddyRoutes();
-    mockRoute("list_workbuddy_accounts", () => []);
+    mockRoute("list_workbuddy_accounts", () => ({ accounts: [], skipped_records: [] }));
     render(<AccountsPage active={true} productId="workbuddy" />);
 
     const empty = await screen.findByTestId("workbuddy-page__empty");

@@ -238,7 +238,7 @@ pub(crate) async fn get_workbuddy_growth_overview(
     crate::run_blocking("workbuddy_growth_overview_join_failed", move || {
         use traesync_infrastructure::workbuddy_login_credential::WorkBuddyLoginStore;
         let summaries: Vec<(String, String)> = WorkBuddyLoginStore::new(login_root.clone())
-            .list()
+            .list_summaries()
             .unwrap_or_default()
             .into_iter()
             .map(|summary| (summary.profile_id, summary.screen_name))

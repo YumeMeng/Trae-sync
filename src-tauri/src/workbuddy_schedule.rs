@@ -329,7 +329,7 @@ pub(crate) fn set_workbuddy_account_participation(
 fn pool_summaries(login_root: &Path) -> Vec<(String, String)> {
     use traesync_infrastructure::workbuddy_login_credential::WorkBuddyLoginStore;
     WorkBuddyLoginStore::new(login_root.to_path_buf())
-        .list()
+        .list_summaries()
         .unwrap_or_default()
         .into_iter()
         .map(|summary| (summary.profile_id, summary.screen_name))

@@ -80,6 +80,16 @@ export interface AccountsEmptyView {
 }
 
 /** 账号页视图模型：页面唯一渲染输入（stats=null 即不渲染摘要）。 */
+/** 被跳过的池记录提示视图（FIX-POOL-BAD）。 */
+export interface AccountsSkippedRecordsView {
+  readonly count: number;
+  /** 文件名清单（含 .wbsess 后缀）。 */
+  readonly fileNames: readonly string[];
+  readonly title: string;
+  readonly description: string;
+  readonly testId: string;
+}
+
 export interface AccountsView {
   readonly header: AccountsHeaderView;
   readonly stats: readonly AccountMetricView[] | null;
@@ -89,6 +99,11 @@ export interface AccountsView {
   readonly totalCount: number;
   readonly listActions: readonly AccountActionView[];
   readonly empty: AccountsEmptyView;
+  /**
+   * FIX-POOL-BAD：池容器里读不出来的记录提示（null = 全部正常）。
+   * 坏记录**不是账号**，不进 rows；这里只如实报告「有 N 个记录读不出来」。
+   */
+  readonly skippedRecords: AccountsSkippedRecordsView | null;
   readonly detail: readonly DetailSectionView[];
   /** true = 产品未登记（FIX-13）：页面渲染「该产品暂不支持」占位，不套用任一产品能力。 */
   readonly unsupportedProduct?: true;

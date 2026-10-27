@@ -25,6 +25,7 @@ import { useDetailActions } from "./components/useDetailActions";
 import { useDetailFieldEdits } from "./components/useDetailFieldEdits";
 import { useMobileDuplicateConfirm } from "./components/useMobileDuplicateConfirm";
 import { AccountsDialogs } from "./components/AccountsDialogs";
+import { SkippedRecordsNotice } from "./SkippedRecordsNotice";
 import { actionWiringFor } from "./actionCommands";
 import { detailActionsFor } from "./detailActionCommands";
 import { accountsViewFor, type AccountsSnapshot } from "./registry";
@@ -251,6 +252,7 @@ export function AccountsPage(props: AccountsPageProps) {
           <span className="section-caption">{view.totalCount} 个</span>
         </div>
 
+        {view.skippedRecords !== null && <SkippedRecordsNotice view={view.skippedRecords} />}
         {rows.length > 0 ? (
           <AccountsRows
             rows={rows}

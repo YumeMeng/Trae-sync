@@ -44,7 +44,7 @@ describe("WB 账号页旁路读取失败（FIX-7 / M-9 第三处）", () => {
       status: "active", uid: "acct-wb1", uin: "10001", domain: "workbuddy.example", captured_in_pool: true,
       access_expires_at_unix_seconds: NOW + 10 * DAY, refresh_expires_at_unix_seconds: NOW + 100 * DAY,
     }));
-    mockRoute("list_workbuddy_accounts", () => [wbAccount("wb1", "WB 账号甲"), wbAccount("wb2", "备用号")]);
+    mockRoute("list_workbuddy_accounts", () => ({ accounts: [wbAccount("wb1", "WB 账号甲"), wbAccount("wb2", "备用号")], skipped_records: [] }));
     mockRoute("get_workbuddy_checkin_overview", () => []);
     mockRoute("list_workbuddy_checkin_accounts", () => {
       if (failParticipation) return Promise.reject(new Error("boom"));

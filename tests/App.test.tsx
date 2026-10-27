@@ -427,7 +427,7 @@ describe("应用工作区入口", () => {
       refresh_expires_at_unix_seconds: 1799999999,
       captured_in_pool: false,
     }));
-    mockRoute("list_workbuddy_accounts", () => []);
+    mockRoute("list_workbuddy_accounts", () => ({ accounts: [], skipped_records: [] }));
     // 账号页健康卡的积分行（workbuddy_checkin_status 任选会话语义）。
     mockRoute("workbuddy_checkin_status", () => ({
       today_checked_in: false,
@@ -495,7 +495,7 @@ describe("应用工作区入口", () => {
     });
     // storage_root 为空 → 全部 WB 命令报 workbuddy_storage_unavailable。
     mockRoute("get_workbuddy_session_health", () => Promise.reject(new Error("workbuddy_storage_unavailable")));
-    mockRoute("list_workbuddy_accounts", () => []);
+    mockRoute("list_workbuddy_accounts", () => ({ accounts: [], skipped_records: [] }));
     mockRoute("get_workbuddy_checkin_overview", () => []);
     mockRoute("list_workbuddy_checkin_accounts", () => []);
 

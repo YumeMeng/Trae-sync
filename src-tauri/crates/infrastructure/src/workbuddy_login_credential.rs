@@ -129,6 +129,47 @@ pub struct WorkBuddyLoginSummary {
     pub last_updated_at_unix_seconds: u64,
 }
 
+/// 池记录被跳过的原因（FIX-POOL-BAD）。三档分开报，便于用户/日志判断性质：
+/// 空文件多为客户端写一半被中断；解析失败是内容坏了；读取失败是文件系统层
+/// 问题（被占用 / 权限）。三档都不自动清理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkBuddySkippedReason {
+    /// 0 字节空文件（现场实测的 `wb-11e1dfbf….wbsess` 形态）。
+    Empty,
+    /// 非空但解析不出来（非法 JSON / 版本不符 / 旧容器密文解不开 / 字段缺失）。
+    Unparsable,
+    /// 文件读不出来（IO 失败：被占用、权限不足等）。
+    Unreadable,
+}
+
+impl WorkBuddySkippedReason {
+    /// 稳定的诊断码（进 DTO 的 `reason` 字段，前端按此分档；不随文案变化）。
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Unparsable => "unparsable",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// 一条被跳过的池记录（只含文件名与原因，**不含任何文件内容或令牌**）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkBuddySkippedRecord {
+    /// 容器文件名（含 `.wbsess` 后缀；不含目录，避免把本机路径带进 UI）。
+    pub file_name: String,
+    pub reason: WorkBuddySkippedReason,
+}
+
+/// 池清单结果：可读摘要 + 被跳过的记录（FIX-POOL-BAD）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkBuddyPoolListing {
+    /// 可读记录摘要（按 profile_id 排序）。
+    pub summaries: Vec<WorkBuddyLoginSummary>,
+    /// 读不出来而跳过的记录（按文件名排序）；**只报告，不删除**。
+    pub skipped: Vec<WorkBuddySkippedRecord>,
+}
+
 impl WorkBuddyLoginRecord {
     /// 工具侧档案标识惯例：`wb-{uid}`。
     pub fn profile_id_for(account_id: &str) -> String {
@@ -249,12 +290,16 @@ impl WorkBuddyLoginStore {
     }
 
     /// 脱敏清单：扫描容器目录全部 `.wbsess` 文件并读取摘要。
-    /// 损坏文件跳过（清单是展示面，坏一个不拖垮全部）。
-    pub fn list(&self) -> Result<Vec<WorkBuddyLoginSummary>, WorkBuddyLoginStoreError> {
-        let mut summaries = Vec::new();
+    ///
+    /// **FIX-POOL-BAD**：坏文件不再静默丢弃——可读记录进 `summaries`，读不出来
+    /// 的逐条进 `skipped`（文件名 + 原因）。清单是展示面，坏一个不拖垮全部，但
+    /// 「有文件读不出来」这件事必须能被上层看见（否则用户只看到少了一个账号，
+    /// 无从诊断）。**只报告，不清理**：坏文件可能是用户唯一的恢复材料。
+    pub fn list(&self) -> Result<WorkBuddyPoolListing, WorkBuddyLoginStoreError> {
+        let mut listing = WorkBuddyPoolListing::default();
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(summaries),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(listing),
             Err(_) => return Err(WorkBuddyLoginStoreError::Io),
         };
         for entry in entries.flatten() {
@@ -262,15 +307,44 @@ impl WorkBuddyLoginStore {
             if path.extension().and_then(|extension| extension.to_str()) != Some("wbsess") {
                 continue;
             }
-            let Ok(payload) = fs::read(&path) else {
-                continue;
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let payload = match fs::read(&path) {
+                Ok(payload) => payload,
+                // 读失败（占用/权限）与内容坏是两件事，分开报因便于诊断。
+                Err(_) => {
+                    listing.skipped.push(WorkBuddySkippedRecord {
+                        file_name,
+                        reason: WorkBuddySkippedReason::Unreadable,
+                    });
+                    continue;
+                }
             };
-            if let Ok(record) = decode_record_file(&payload) {
-                summaries.push(record.summary());
+            // 空文件单独成档：现场最常见的形态（客户端写一半被中断）。
+            if payload.is_empty() {
+                listing.skipped.push(WorkBuddySkippedRecord {
+                    file_name,
+                    reason: WorkBuddySkippedReason::Empty,
+                });
+                continue;
+            }
+            match decode_record_file(&payload) {
+                Ok(record) => listing.summaries.push(record.summary()),
+                Err(_) => listing.skipped.push(WorkBuddySkippedRecord {
+                    file_name,
+                    reason: WorkBuddySkippedReason::Unparsable,
+                }),
             }
         }
-        summaries.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
-        Ok(summaries)
+        listing.summaries.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
+        listing.skipped.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+        Ok(listing)
+    }
+
+    /// 只取可读摘要（不看诊断信息）：给「只需要知道哪些账号可用」的消费面
+    /// （续期 / 签到 / 调度 / 定位单条记录）用。展示面请用 [`Self::list`]，
+    /// 否则读不出来的记录又会变回静默跳过。
+    pub fn list_summaries(&self) -> Result<Vec<WorkBuddyLoginSummary>, WorkBuddyLoginStoreError> {
+        Ok(self.list()?.summaries)
     }
 
     /// P17-A1 存量迁移：旧 DPAPI 容器 → 明文 JSON（幂等）。
@@ -353,6 +427,9 @@ pub struct WorkBuddyPoolMerge {
     pub discovered_accounts: usize,
     /// 解析失败而跳过的会话副本份数。
     pub skipped_copies: usize,
+    /// FIX-POOL-BAD：池容器里读不出来而被跳过的记录（文件名 + 原因）；
+    /// **只报告，不清理**。展示面据此给用户一条可见提示。
+    pub skipped_records: Vec<WorkBuddySkippedRecord>,
 }
 
 /// 合并后的一条账号。
@@ -376,10 +453,14 @@ pub fn merge_discovered_accounts(
 
 /// 合并内核（池清单已在手时用——避免同一次清单命令扫两遍容器目录）。
 fn merge_pool_summaries(
-    summaries: Vec<WorkBuddyLoginSummary>,
+    listing: WorkBuddyPoolListing,
     auth_dir: &Path,
     auth_id: &str,
 ) -> Result<WorkBuddyPoolMerge, WorkBuddyLoginStoreError> {
+    let WorkBuddyPoolListing {
+        summaries,
+        skipped: skipped_records,
+    } = listing;
     let existing: Vec<String> = summaries
         .iter()
         .map(|summary| summary.account_id.clone())
@@ -395,6 +476,7 @@ fn merge_pool_summaries(
             .collect(),
         discovered_accounts: 0,
         skipped_copies: discovery.skipped_copies,
+        skipped_records,
     };
     for copy in discovery.copies {
         // 已有账号不覆盖（池内是带令牌的可用凭据）。
@@ -424,10 +506,11 @@ pub fn merge_pool_with_session_copies(
     store: &WorkBuddyLoginStore,
     auth_id: &str,
 ) -> Result<WorkBuddyPoolMerge, WorkBuddyLoginStoreError> {
-    let summaries = store.list()?;
+    let listing = store.list()?;
     let Some(auth_dir) = crate::workbuddy_credential::auth_dir() else {
         return Ok(WorkBuddyPoolMerge {
-            accounts: summaries
+            accounts: listing
+                .summaries
                 .into_iter()
                 .map(|summary| WorkBuddyPoolAccount {
                     summary,
@@ -436,9 +519,10 @@ pub fn merge_pool_with_session_copies(
                 .collect(),
             discovered_accounts: 0,
             skipped_copies: 0,
+            skipped_records: listing.skipped,
         });
     };
-    merge_pool_summaries(summaries, &auth_dir, auth_id)
+    merge_pool_summaries(listing, &auth_dir, auth_id)
 }
 
 /// 副本明文元数据 → 脱敏摘要（令牌字段恒空——发现面不解密、不铸造）。
@@ -1099,7 +1183,7 @@ mod tests {
             .exists());
     }
 
-    /// 脱敏清单：summary 序列化产物不含令牌值；损坏文件跳过。
+    /// 脱敏清单：summary 序列化产物不含令牌值；损坏文件跳过但**如实报告**。
     #[test]
     fn list_returns_masked_summaries_and_skips_corrupted() {
         let root = tempdir().expect("tempdir");
@@ -1108,12 +1192,77 @@ mod tests {
         store.save(&record).expect("save");
         fs::write(root.path().join("wb-broken.wbsess"), b"garbage").expect("write");
         fs::write(root.path().join("notes.txt"), b"text").expect("write");
-        let summaries = store.list().expect("list");
-        assert_eq!(summaries.len(), 1);
-        assert_eq!(summaries[0].profile_id, record.profile_id);
-        assert_eq!(summaries[0].screen_name, "梦梦");
-        let json = serde_json::to_string(&summaries[0]).expect("serialize summary");
+        let listing = store.list().expect("list");
+        assert_eq!(listing.summaries.len(), 1);
+        assert_eq!(listing.summaries[0].profile_id, record.profile_id);
+        assert_eq!(listing.summaries[0].screen_name, "梦梦");
+        // 坏文件进 skipped（不冒充账号、不静默吞掉），非 .wbsess 文件不算池记录。
+        assert_eq!(listing.skipped.len(), 1);
+        assert_eq!(listing.skipped[0].file_name, "wb-broken.wbsess");
+        assert_eq!(
+            listing.skipped[0].reason,
+            WorkBuddySkippedReason::Unparsable,
+            "非空坏内容应报「解析失败」"
+        );
+        let json = serde_json::to_string(&listing.summaries[0]).expect("serialize summary");
         assert!(!json.contains("fixture-access-jwt"));
         assert!(!json.contains("fixture-refresh-jwt"));
+    }
+
+    /// FIX-POOL-BAD 现场复现：3 个 .wbsess 其中 1 个 0 字节 → 2 条摘要 +
+    /// 1 条 skipped（reason = empty，文件名如实给出）。**坏文件不被删除**。
+    #[test]
+    fn list_reports_zero_byte_record_as_skipped_empty() {
+        let root = tempdir().expect("tempdir");
+        let store = WorkBuddyLoginStore::new(root.path());
+        // 两个正常记录（不同 uid，避免 profile_id 撞车）。
+        for (index, uid) in ["uid-ok-a", "uid-ok-b"].iter().enumerate() {
+            let mut record = fixture_record();
+            record.account_id = (*uid).to_string();
+            record.profile_id = WorkBuddyLoginRecord::profile_id_for(uid);
+            record.access_token = format!("access-{index}");
+            store.save(&record).expect("save ok record");
+        }
+        // 现场形态：0 字节空文件。
+        let empty_path = root.path().join("wb-11e1dfbf.wbsess");
+        fs::write(&empty_path, b"").expect("write empty");
+
+        let listing = store.list().expect("list");
+        assert_eq!(listing.summaries.len(), 2, "两个可读记录应全部返回");
+        assert_eq!(listing.skipped.len(), 1, "空文件必须被报告，不得静默跳过");
+        assert_eq!(listing.skipped[0].file_name, "wb-11e1dfbf.wbsess");
+        assert_eq!(listing.skipped[0].reason, WorkBuddySkippedReason::Empty);
+        assert_eq!(listing.skipped[0].reason.code(), "empty");
+        // 坏文件原位保留（可能是用户唯一的恢复材料）。
+        assert!(empty_path.is_file(), "空文件不得被删除");
+        assert_eq!(fs::read(&empty_path).expect("read empty").len(), 0);
+        // 坏文件不冒充账号：摘要里没有任何 profile_id 指向它。
+        assert!(listing
+            .summaries
+            .iter()
+            .all(|summary| summary.profile_id != "wb-11e1dfbf"));
+    }
+
+    /// 池合并把 skipped 一并透出（组合根 DTO 的数据来源）。
+    #[test]
+    fn merge_surfaces_skipped_records() {
+        let root = tempdir().expect("tempdir");
+        let auth_dir = root.path().join("auth");
+        fs::create_dir_all(&auth_dir).unwrap();
+        let store = WorkBuddyLoginStore::new(root.path().join("pool"));
+        let mut record = fixture_record();
+        record.account_id = "uid-merge".to_string();
+        record.profile_id = WorkBuddyLoginRecord::profile_id_for("uid-merge");
+        store.save(&record).expect("save");
+        fs::write(
+            root.path().join("pool").join("wb-empty.wbsess"),
+            b"",
+        )
+        .expect("write empty");
+        let merge = merge_discovered_accounts(&store, &auth_dir, DEFAULT_AUTH_ID).expect("merge");
+        assert_eq!(merge.accounts.len(), 1);
+        assert_eq!(merge.skipped_records.len(), 1);
+        assert_eq!(merge.skipped_records[0].file_name, "wb-empty.wbsess");
+        assert_eq!(merge.skipped_records[0].reason, WorkBuddySkippedReason::Empty);
     }
 }

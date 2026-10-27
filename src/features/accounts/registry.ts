@@ -32,6 +32,7 @@ const BUILDERS: { readonly [P in AccountsProductId]: (snapshot: AccountsSnapshot
 export const EMPTY_ACCOUNTS_VIEW: AccountsView = {
   header: { title: ACCOUNT_TEXTS.pageTitle, badges: [], actions: [] },
   stats: null, filters: null, rows: [], totalCount: 0, listActions: [], detail: [],
+  skippedRecords: null,
   empty: { description: ACCOUNT_TEXTS.unsupportedProduct, actionLabel: null, testId: "account-center__empty" },
   unsupportedProduct: true,
 };

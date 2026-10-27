@@ -97,7 +97,7 @@ describe("accountsViewFor 产品登记表", () => {
     expect(accountsViewFor(unknown)).toEqual(EMPTY_ACCOUNTS_VIEW);
     expect(accountsViewFor(unknown)).toEqual({
       header: { title: "账号", badges: [], actions: [] },
-      stats: null, filters: null, rows: [], totalCount: 0, listActions: [], detail: [],
+      stats: null, filters: null, rows: [], totalCount: 0, listActions: [], detail: [], skippedRecords: null,
       empty: { description: "该产品暂不支持账号管理。", actionLabel: null, testId: "account-center__empty" },
       unsupportedProduct: true,
     });

@@ -11,6 +11,7 @@ import type {
 } from "../types/account_switch";
 import type {
   WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto, WorkBuddyCheckinParticipationDto,
+  WorkBuddySkippedRecordDto,
   WorkBuddySessionHealthDto,
 } from "../types/product";
 
@@ -49,6 +50,8 @@ export interface TraeAccountsDataShape {
 export interface WorkBuddyAccountsDataShape {
   readonly sessionHealth: WorkBuddySessionHealthDto | null;
   readonly pool: readonly WorkBuddyAccountEntryDto[];
+  /** FIX-POOL-BAD：池容器里读不出来而被跳过的记录（只报告，不进账号列表）。 */
+  readonly skippedRecords?: readonly WorkBuddySkippedRecordDto[];
   readonly checkinOverview: readonly WorkBuddyCheckinAccountStatusDto[];
   /** 参与集：null = 未读到（详情页给中性说明）。 */
   readonly participation?: readonly WorkBuddyCheckinParticipationDto[] | null;
@@ -122,10 +125,12 @@ async function readWorkBuddy(mode: AccountsReadMode, previous: unknown): Promise
       (value): SideRead<WorkBuddyAccountsDataShape["checkinOverview"]> => ({ value, error: null }),
       (reason: unknown): SideRead<WorkBuddyAccountsDataShape["checkinOverview"]> => ({
         value: prior?.checkinOverview ?? [], error: safeUiErrorMessage(reason, WB_PARTIAL_FAILURE.checkinOverview) }));
-  const [sessionHealth, pool, participation, checkinOverview] = await Promise.all([
+  const [sessionHealth, listing, participation, checkinOverview] = await Promise.all([
     loadWorkBuddySessionHealth(), listWorkBuddyAccounts(), participationRead, overviewRead]);
   const errors = [participation.error, checkinOverview.error].filter((entry): entry is string => entry !== null);
-  return { errors, data: { productId: "workbuddy", workbuddy: { sessionHealth, pool,
+  // FIX-POOL-BAD：坏记录不进账号列表，但必须透出给界面（否则用户只看到少了一个号）。
+  return { errors, data: { productId: "workbuddy", workbuddy: { sessionHealth, pool: listing.accounts,
+    skippedRecords: listing.skipped_records,
     checkinOverview: checkinOverview.value, participation: participation.value } } };
 }
 
