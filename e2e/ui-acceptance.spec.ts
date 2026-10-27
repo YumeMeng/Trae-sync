@@ -404,7 +404,10 @@ test.describe("P5-4 总览联动与设置页备份分区验收", () => {
     const section = page.getByTestId("master-backup-section");
     await expect(section).toBeVisible();
     await expect(page.getByText("现有 2 份")).toBeVisible();
-    await expect(page.getByTestId("master-backup-restore-hint")).toContainText(/不会被自动删除/);
+    // FIX-COPYSYNC（DIFF-1 #47）：保留档位开关已随 P17-A3 退役删除，指引改为如实描述
+    // 「同一时刻只保留最新一份备份」，不再承诺「不会被自动删除」（滚动行为与之相反）。
+    await expect(page.getByTestId("master-backup-restore-hint")).toContainText(/只保留最新一份备份/);
+    await expect(page.getByTestId("master-backup-restore-hint")).not.toContainText(/不会被自动删除/);
 
     await page.getByTestId("master-backup-create").click();
     await expect(page.getByText("现有 3 份")).toBeVisible();
