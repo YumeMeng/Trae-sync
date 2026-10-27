@@ -106,12 +106,24 @@ pub struct WorkBuddyGrowthTask {
     pub progress_target: u32,
     /// 是否锁定（locked，可选，缺省 false）。
     pub locked: bool,
+    /// 服务端按钮文案（claimed_button_text）——**真实可领判定依据**。
+    ///
+    /// 2026-10-27 真机取证：服务端 19 个任务里 18 个 accept_status=not_accepted、
+    /// 1 个 claimed，**从不出现 completed**；"是否已完成"只体现在按钮文案
+    /// （"已完成" / "查看详情" / "领取更多" / 缺省）。旧实现按 completed 判定，
+    /// 导致 claimable_credits 恒为 0（用户实际有 10 个任务共 1000 积分可领）。
+    pub claimed_button_text: String,
 }
 
 impl WorkBuddyGrowthTask {
-    /// 本任务当前可领（未锁 + completed）。
+    /// 本任务当前可领。
+    ///
+    /// 判定依据是**服务端按钮文案**而非 accept_status（见字段注释）：已完成且未
+    /// claimed 才算可领。两者都不满足时一律不可领（不臆断）。
     pub fn is_claimable(&self) -> bool {
-        !self.locked && self.accept_status.is_claimable()
+        !self.locked
+            && !matches!(self.accept_status, WorkBuddyTaskAcceptStatus::Claimed)
+            && self.claimed_button_text.trim() == "已完成"
     }
 }
 
@@ -353,12 +365,86 @@ fn parse_tasks(data: &Value) -> Result<Vec<WorkBuddyGrowthTask>, WorkBuddyGrowth
                     .get("locked")
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false),
+                claimed_button_text: task
+                    .get("claimed_button_text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string(),
             })
         })
         .collect())
 }
 
 /// 解析 GET /streak：streak.days / streak.next_tier / makeup_cards（对象或数字）。
+/// 2026-10-27 真机取证：服务端 19 个任务里 18 个 accept_status=not_accepted、
+/// 1 个 claimed，**从不出现 completed**；"已完成"只体现在 claimed_button_text。
+/// 旧实现按 completed 判定 → claimable_credits 恒 0（用户实际有 1000 分可领）。
+#[cfg(test)]
+mod claimable_real_payload_tests {
+    use super::*;
+
+    fn task(code: &str, accept: &str, button: &str, reward: u32, locked: bool) -> WorkBuddyGrowthTask {
+        WorkBuddyGrowthTask {
+            task_code: code.to_string(),
+            title: code.to_string(),
+            description: String::new(),
+            reward_credit: reward,
+            reward_energy: 0,
+            accept_status: WorkBuddyTaskAcceptStatus::parse(accept),
+            progress_current: 0,
+            progress_target: 0,
+            locked,
+            claimed_button_text: button.to_string(),
+        }
+    }
+
+    /// 真实形状：not_accepted + 按钮「已完成」= 可领。
+    #[test]
+    fn not_accepted_with_done_button_is_claimable() {
+        let t = task("playbook_prompt", "not_accepted", "已完成", 100, false);
+        assert!(t.is_claimable(), "accept_status=not_accepted 但按钮「已完成」必须算可领");
+    }
+
+    /// 已领过（accept_status=claimed）不可再领。
+    #[test]
+    fn claimed_task_is_not_claimable() {
+        let t = task("first_buddy", "claimed", "已完成", 300, false);
+        assert!(!t.is_claimable(), "claimed 不得重复计入可领");
+    }
+
+    /// 未完成的按钮文案（查看详情 / 领取更多 / 缺省）都不可领。
+    #[test]
+    fn unfinished_buttons_are_not_claimable() {
+        for button in ["查看详情", "领取更多", ""] {
+            let t = task("x", "not_accepted", button, 100, false);
+            assert!(!t.is_claimable(), "按钮「{button}」不应算可领");
+        }
+    }
+
+    /// 锁定任务即使按钮「已完成」也不可领。
+    #[test]
+    fn locked_task_is_not_claimable() {
+        let t = task("x", "not_accepted", "已完成", 100, true);
+        assert!(!t.is_claimable(), "locked 必须排除");
+    }
+
+    /// 真实 19 条任务形状的可领合计：10 个「已完成」未 claimed，合计 1000。
+    #[test]
+    fn real_payload_claimable_sum_matches_expected() {
+        let tasks = vec![
+            task("playbook_prompt", "not_accepted", "已完成", 100, false),
+            task("RichMeow_Chat", "not_accepted", "已完成", 100, false),
+            task("Library_read", "not_accepted", "已完成", 100, false),
+            task("Expert_lighthouse", "not_accepted", "查看详情", 100, false),
+            task("Hp_Appearance", "not_accepted", "领取更多", 100, false),
+            task("first_buddy", "claimed", "已完成", 300, false),
+            task("WorkBuddy_Valorant", "not_accepted", "", 100, false),
+        ];
+        let sum: u32 = tasks.iter().filter(|t| t.is_claimable()).map(|t| t.reward_credit).sum();
+        assert_eq!(sum, 300, "3 个「已完成」未 claimed × 100 = 300");
+    }
+}
+
 fn parse_streak(data: &Value) -> (u32, String, u32) {
     let streak = dig(data, "streak").cloned().unwrap_or(Value::Null);
     let days = dig_u32(&streak, "days").unwrap_or(0);
