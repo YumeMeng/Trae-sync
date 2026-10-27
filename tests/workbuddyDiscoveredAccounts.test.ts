@@ -30,7 +30,7 @@ function wbAccount(overrides: Partial<WorkBuddyAccountEntryDto> = {}): WorkBuddy
 
 function view(account: WorkBuddyAccountEntryDto): ReturnType<typeof buildWorkBuddyAccountsView>["rows"][number] {
   const snapshot: WorkBuddyAccountsSnapshot = {
-    sessionHealth: null, pool: [account], checkinOverview: [], sort: "added", busy: WB_BUSY, nowUnixSeconds: NOW,
+    sessionHealth: null, pool: [account], checkinOverview: [], filter: "all", sort: "added", busy: WB_BUSY, nowUnixSeconds: NOW,
   };
   return buildWorkBuddyAccountsView(snapshot).rows[0];
 }

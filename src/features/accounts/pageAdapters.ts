@@ -25,8 +25,14 @@ import { detailCredentialFor, type DetailCredentialCommands } from "./detailCred
  */
 
 /** 页面自持字段：builder 是纯函数，时钟/过滤/排序/忙碌位/适配器面一律由页面注入。 */
+/**
+ * 页面持有的筛选档键（FIX-10）：页面只持字符串值，各产品 builder 按自己的能力表裁剪选项；
+ * 合成处按产品收窄（TRAE 只认 all/attention，WB 只认 all/active/archived）。
+ */
+export type PageFilterKey = "all" | "attention" | "active" | "archived";
+
 export interface PageUi {
-  readonly filter: "all" | "attention";
+  readonly filter: PageFilterKey;
   readonly sort: "added" | "name" | "checkin";
   readonly now: number; // 判定时刻（Unix 秒）：凭据过期与登录槽求态用
   readonly localRefresh: boolean; // 纯本地刷新进行中（只重读本机缓存，不联网）
@@ -104,7 +110,8 @@ const composeTrae = (payload: unknown, ui: PageUi): AccountsSnapshot => ({
   trae: {
     ...(payload as TraeAccountsData),
     ...traePoolFields(ui.adapterPool),
-    filter: ui.filter, sort: ui.sort, nowUnixSeconds: ui.now,
+    // 档位键按产品收窄：TRAE 只有「全部 / 需处理」，其它键（WB 归档档）一律落回全部。
+    filter: ui.filter === "attention" ? "attention" : "all", sort: ui.sort, nowUnixSeconds: ui.now,
     busy: {
       login: ui.loginBusy, switching: ui.switchBusy, toolSelection: ui.toolBusy, localRefresh: ui.localRefresh,
       // 额度/健康检测：进度事件与动作忙碌位同源（TRAE 两路都有，任一为真即禁用）。
@@ -120,6 +127,8 @@ const composeWorkBuddy = (payload: unknown, ui: PageUi): AccountsSnapshot => ({
   productId: "workbuddy",
   workbuddy: {
     ...(payload as WorkBuddyAccountsData),
+    // FIX-10：归档筛选档（全部 / 在册 / 已归档）；「需处理」是 TRAE 专有档，落回全部。
+    filter: ui.filter === "active" || ui.filter === "archived" ? ui.filter : "all",
     sort: ui.sort === "checkin" ? "added" : ui.sort, nowUnixSeconds: ui.now,
     busy: {
       // 池级四动作（P4c-9b-1 / K-04）：忙碌位来自 poolActions 接缝；捕获确认层打开不算忙（旧 L496 同口径）。

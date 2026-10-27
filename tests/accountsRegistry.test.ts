@@ -43,7 +43,7 @@ function wbAccount(overrides: Partial<WorkBuddyAccountEntryDto> = {}): WorkBuddy
 }
 
 function wbSnapshot(overrides: Partial<WorkBuddyAccountsSnapshot> = {}): WorkBuddyAccountsSnapshot {
-  return { sessionHealth: null, pool: [wbAccount()], checkinOverview: [], sort: "added", busy: WB_BUSY, nowUnixSeconds: NOW, ...overrides };
+  return { sessionHealth: null, pool: [wbAccount()], checkinOverview: [], filter: "all", sort: "added", busy: WB_BUSY, nowUnixSeconds: NOW, ...overrides };
 }
 
 describe("accountsViewFor 产品登记表", () => {
@@ -61,7 +61,8 @@ describe("accountsViewFor 产品登记表", () => {
     expect(view.detail).toEqual([]); // 详情分区归 detailView.ts，列表 builder 不臆造
   });
 
-  // 契约：workbuddy 登记项产出池面视图——归档标记进徽章组（archiveTag=true）、单槽凭据、余额指标、无过滤行。
+  // 契约：workbuddy 登记项产出池面视图——归档标记进徽章组（archiveTag=true）、单槽凭据、余额指标；
+  // FIX-10：归档筛选三档（archiveFilter=true）——归档账号此前无法隐藏，正是 DIFF-1 #10。
   it("workbuddy 产出非空视图：归档行徽章 + 单槽凭据 + 余额指标", () => {
     const view = accountsViewFor({ productId: "workbuddy", workbuddy: wbSnapshot({ pool: [wbAccount({ archived: true })] }) });
     expect(view.totalCount).toBe(1);
@@ -69,7 +70,9 @@ describe("accountsViewFor 产品登记表", () => {
     expect(view.rows[0].badges.map((badge) => badge.text)).toEqual(["已归档", "正常"]);
     expect(view.rows[0].metrics.map((metric) => `${metric.label}=${metric.value}`)).toEqual(["积分余额=未获取"]);
     expect(view.rows[0].actions.map((action) => action.id)).toEqual(["workbuddy-switch-wb-1"]);
-    expect(view.filters?.options).toEqual([]); // attentionFilter=false
+    // FIX-10：三档归档筛选（全部 / 在册 / 已归档），不再是无过滤行；无 TRAE 的「需处理」档。
+    expect(view.filters?.options.map((option) => option.key)).toEqual(["all", "active", "archived"]);
+    expect(view.filters?.options.map((option) => option.label)).toEqual(["全部", "在册", "已归档"]);
     expect(view.filters?.sortOptions.map((option) => option.key)).toEqual(["added", "name"]); // checkinSort=false
   });
 
@@ -110,7 +113,7 @@ describe("accountCapabilitiesFor 能力表", () => {
       credentialRefresh: "batch-with-confirm", loginBrowser: "isolated-or-system",
     });
     expect(accountCapabilitiesFor("workbuddy")).toMatchObject({
-      badgeSlots: 1, mobileBackfill: false, archiveTag: true, devices: false, toolSelection: false,
+      badgeSlots: 1, mobileBackfill: false, archiveTag: true, archiveFilter: true, devices: false, toolSelection: false,
       credentialRefresh: "pool-renew", loginBrowser: "system-only",
     });
   });
@@ -120,7 +123,7 @@ describe("accountCapabilitiesFor 能力表", () => {
     expect(accountCapabilitiesFor("future_product")).toBe(UNSUPPORTED_ACCOUNT_CAPABILITIES);
     expect(accountCapabilitiesFor("future_product")).toMatchObject({
       supported: false, badgeSlots: 0, creditsColumn: false,
-      mobileBackfill: false, archiveTag: false, attentionFilter: false,
+      mobileBackfill: false, archiveTag: false, archiveFilter: false, attentionFilter: false,
       toolSelection: false, devices: false, resetDevice: false, inlineCheckin: false,
       credentialRefresh: "none", loginBrowser: "none",
     });

@@ -214,16 +214,70 @@ describe("账号页页面级集成（P4c-8b：渲染 + 交互）", () => {
     expect(screen.getByTestId("workbuddy-pool-current-wb1")).toBeInTheDocument();
   });
 
-  // WB 无过滤档（attentionFilter=false）：不给过滤按钮；排序档只剩「添加顺序 / 名称」。
-  it("WB 池面：无过滤档，排序档仅添加顺序与名称", async () => {
+  // WB 过滤档（FIX-10）：三档「全部 / 在册 / 已归档」；无 TRAE 的「需处理」档；排序档只剩「添加顺序 / 名称」。
+  it("WB 池面：归档筛选三档在册，排序档仅添加顺序与名称", async () => {
     installWorkbuddyRoutes();
     render(<AccountsPage active={true} productId="workbuddy" />);
     await screen.findByTestId("workbuddy-pool-card-wb1");
 
-    expect(screen.queryByTestId("account-filter-all")).not.toBeInTheDocument();
+    expect(screen.getByTestId("account-filter-all")).toBeInTheDocument();
+    expect(screen.getByTestId("account-filter-active")).toBeInTheDocument();
+    expect(screen.getByTestId("account-filter-archived")).toBeInTheDocument();
     expect(screen.queryByTestId("account-filter-attention")).not.toBeInTheDocument();
     const sort = screen.getByTestId("account-sort") as HTMLSelectElement;
     expect(Array.from(sort.options).map((option) => option.value)).toEqual(["added", "name"]);
+  });
+
+  // 归档筛选档（FIX-10）：归档账号默认在「全部」里；「在册」档隐藏它，「已归档」档只剩它。
+  // 这是 DIFF-1 #10 的用户可见修复：后端全量返回 archived，隐藏由本页档位负责。
+  it("WB 归档筛选：在册档隐藏归档账号，已归档档只显示它", async () => {
+    installWorkbuddyRoutes();
+    // 池：一个在册（wb1）+ 一个已归档（wb2）。
+    mockRoute("list_workbuddy_accounts", () => [
+      wbAccount("wb1", "在册账号"),
+      wbAccount("wb2", "归档账号", { archived: true }),
+    ]);
+    render(<AccountsPage active={true} productId="workbuddy" />);
+    await screen.findByTestId("workbuddy-pool-card-wb1");
+
+    // 全部档：两行都在，计数 2。
+    expect(screen.getByTestId("workbuddy-pool-card-wb2")).toBeInTheDocument();
+    expect(screen.getByText("2 个")).toBeInTheDocument();
+
+    // 在册档：归档账号消失，计数按过滤后 1。
+    fireEvent.click(screen.getByTestId("account-filter-active"));
+    await waitFor(() => expect(screen.queryByTestId("workbuddy-pool-card-wb2")).not.toBeInTheDocument());
+    expect(screen.getByTestId("workbuddy-pool-card-wb1")).toBeInTheDocument();
+    expect(screen.getByText("1 个")).toBeInTheDocument();
+
+    // 已归档档：只剩归档账号。
+    fireEvent.click(screen.getByTestId("account-filter-archived"));
+    await waitFor(() => expect(screen.getByTestId("workbuddy-pool-card-wb2")).toBeInTheDocument());
+    expect(screen.queryByTestId("workbuddy-pool-card-wb1")).not.toBeInTheDocument();
+
+    // 切回全部：两行恢复（过滤档是会话内状态，不丢数据）。
+    fireEvent.click(screen.getByTestId("account-filter-all"));
+    await waitFor(() => expect(screen.getByTestId("workbuddy-pool-card-wb1")).toBeInTheDocument());
+    expect(screen.getByTestId("workbuddy-pool-card-wb2")).toBeInTheDocument();
+  });
+
+  // 空档空态（FIX-10）：在册档无命中时不冒充「一个账号都没有」——文案指向已归档档，
+  // 且仍给过滤控件（用户能切回去），锚点与真空态可分。
+  it("WB 归档筛选：在册档无命中给过滤空态，不谎称没有账号", async () => {
+    installWorkbuddyRoutes();
+    mockRoute("list_workbuddy_accounts", () => [wbAccount("wb1", "归档账号", { archived: true })]);
+    render(<AccountsPage active={true} productId="workbuddy" />);
+    await screen.findByTestId("workbuddy-pool-card-wb1");
+
+    fireEvent.click(screen.getByTestId("account-filter-active"));
+    const empty = await screen.findByTestId("workbuddy-page__empty-filtered");
+    expect(empty.textContent).toContain("没有在册的账号");
+    expect(empty.textContent).toContain("已归档");
+    expect(empty.textContent).not.toContain("还没有保存 WorkBuddy 账号");
+    // 真空态锚点不得同时出现（两者在 DOM 上可分，不互相冒充）。
+    expect(screen.queryByTestId("workbuddy-page__empty")).not.toBeInTheDocument();
+    // 控件仍在：用户能切回「全部」或「已归档」。
+    expect(screen.getByTestId("account-filter-all")).toBeInTheDocument();
   });
 
   // WB 余额四态取两态：真实数值照实显示、整行读取失败标「查询失败」（不静默成 0）。

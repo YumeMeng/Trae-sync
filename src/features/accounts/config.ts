@@ -64,7 +64,7 @@ export interface AccountsHeaderView {
 /** 控件行选项（过滤档/排序档）；count=null = 不显示计数。 */
 export interface AccountsOptionView { readonly key: string; readonly label: string; readonly count: number | null }
 
-/** 筛选档：null = 本产品无过滤行（WB attentionFilter=false）。 */
+/** 筛选档：null = 本产品无过滤行；options 为空数组 = 有控件行但无过滤档。 */
 export interface AccountsFiltersView {
   readonly options: readonly AccountsOptionView[];
   readonly active: string;
@@ -104,7 +104,10 @@ export interface AccountCapabilities {
   readonly badgeSlots: 0 | 1 | 2; // B 徽章槽：TRAE 两槽 / WB 单槽（仅契约，生产未消费）
   readonly creditsColumn: boolean; // B 积分列：TRAE 额度剩余 / WB 余额
   readonly mobileBackfill: boolean; // A 手机号补录 + 查重（WB 仅服务端脱敏）
-  readonly archiveTag: boolean; // A 归档标记/开关：仅 WB
+  /** A 归档标记/开关（只产徽章与详情开关，不产筛选档）：仅 WB。 */
+  readonly archiveTag: boolean;
+  /** A 归档筛选档（全部 / 在册 / 已归档；与 archiveTag 分离：徽章 ≠ 可隐藏）：仅 WB。 */
+  readonly archiveFilter: boolean;
   readonly attentionFilter: boolean; // A G14 需处理过滤：仅 TRAE
   readonly checkinSort: boolean; // A 排序「签到状态」档：仅 TRAE
   readonly inlineCheckin: boolean; // A 详情内「立即签到」：仅 TRAE
@@ -122,7 +125,7 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
   trae_cn: {
     supported: true,
     badgeSlots: 2, creditsColumn: true,
-    mobileBackfill: true, archiveTag: false, attentionFilter: true,
+    mobileBackfill: true, archiveTag: false, archiveFilter: false, attentionFilter: true,
     checkinSort: true, inlineCheckin: true, devices: true, resetDevice: true,
     toolSelection: true, autoCheckinToggle: true,
     credentialRefresh: "batch-with-confirm", detailCredentialRefresh: false,
@@ -131,7 +134,7 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
   workbuddy: {
     supported: true,
     badgeSlots: 1, creditsColumn: true,
-    mobileBackfill: false, archiveTag: true, attentionFilter: false,
+    mobileBackfill: false, archiveTag: true, archiveFilter: true, attentionFilter: false,
     checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
     toolSelection: false, autoCheckinToggle: true,
     credentialRefresh: "pool-renew", detailCredentialRefresh: true,
@@ -145,7 +148,7 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
  */
 export const UNSUPPORTED_ACCOUNT_CAPABILITIES: AccountCapabilities = {
   supported: false, badgeSlots: 0, creditsColumn: false,
-  mobileBackfill: false, archiveTag: false, attentionFilter: false,
+  mobileBackfill: false, archiveTag: false, archiveFilter: false, attentionFilter: false,
   checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
   toolSelection: false, autoCheckinToggle: false,
   credentialRefresh: "none", detailCredentialRefresh: false,
@@ -166,6 +169,9 @@ export const ACCOUNT_TEXTS = {
   emptyTrae: "尚未保存账号。点击右上角“添加账号”通过浏览器登录。", // AccountCenterTrae L1022/1042
   emptyTraeCheckin: "还没有账号。通过浏览器登录添加第一个账号，登录成功后即可签到。", // L1033
   emptyFiltered: "没有需要处理的账号。", // L1041（G14 过滤空态）
+  // FIX-10：WB 归档筛选档的空态——只说明「本档没有」，不冒充「一个账号都没有」。
+  emptyWorkbuddyActive: "没有在册的账号。已归档的账号可在「已归档」中查看。",
+  emptyWorkbuddyArchived: "没有已归档的账号。取消归档后账号会回到「在册」。",
   emptyWorkbuddy: "还没有保存 WorkBuddy 账号。点击右上角「添加账号」通过浏览器登录，或在客户端登录后点「保存当前登录账号」。", // WorkBuddyPanel L555
   addAccount: "添加账号", // AccountCenterTrae L1110 / WorkBuddyPanel L514
   addAccountBusy: "等待浏览器登录完成…",

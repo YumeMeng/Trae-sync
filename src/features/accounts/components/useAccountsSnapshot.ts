@@ -26,7 +26,7 @@ import type { WorkBuddyAccountsSnapshot } from "../workbuddyAccounts";
 
 /** 数据面 = builder 快照去掉页面自持字段（排序/过滤/忙碌位/判定时刻）。 */
 export type TraeAccountsData = Omit<TraeAccountsSnapshot, "filter" | "sort" | "busy" | "nowUnixSeconds">;
-export type WorkBuddyAccountsData = Omit<WorkBuddyAccountsSnapshot, "sort" | "busy" | "nowUnixSeconds">;
+export type WorkBuddyAccountsData = Omit<WorkBuddyAccountsSnapshot, "filter" | "sort" | "busy" | "nowUnixSeconds">;
 /** 与 registry.AccountsSnapshot 同形（判别字段 + 同名载荷键）：页面补 UI 字段即得快照。 */
 export type AccountsData =
   | { readonly productId: "trae_cn"; readonly trae: TraeAccountsData }

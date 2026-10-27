@@ -30,7 +30,7 @@ import { detailActionsFor } from "./detailActionCommands";
 import { accountsViewFor, type AccountsSnapshot } from "./registry";
 import { buildDetailView } from "./detailView";
 import { detailSnapshotFor } from "./detailSnapshot";
-import { PAGE_ADAPTERS, addActionIdOf, type PageUi } from "./pageAdapters";
+import { PAGE_ADAPTERS, addActionIdOf, type PageFilterKey, type PageUi } from "./pageAdapters";
 import { AccountsSkeleton } from "./AccountsSkeleton";
 
 /**
@@ -41,8 +41,8 @@ import { AccountsSkeleton } from "./AccountsSkeleton";
 
 /** 详情行内补录的成功回执（旧 AccountCenterTrae L538 逐字）。 */
 const MOBILE_SAVED_COPY = "手机号已保存，账号列表与详情页都会显示完整号码。";
-/** 会话内过滤档（G14）：仅 TRAE 真实总览面出现，页面只持值、不判断产品。 */
-type PageFilter = "all" | "attention";
+/** 会话内过滤档：TRAE 给「全部 / 需处理」（G14），WB 给「全部 / 在册 / 已归档」（FIX-10）；页面只持值、不判断产品。 */
+type PageFilter = PageFilterKey;
 /** 排序档（U-2）：WB 无「签到状态」档，builder 已裁掉该选项。 */
 type PageSort = "added" | "name" | "checkin";
 

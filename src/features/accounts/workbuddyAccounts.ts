@@ -7,6 +7,14 @@ import type { WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto, WorkBu
 import { workbuddyDisplayName } from "../../utils/accountDisplay";
 import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountBadgeView, type AccountMetricView, type AccountRowView, type AccountsEmptyView, type AccountsFiltersView, type AccountsOptionView, type AccountsView, type AccountTone } from "./config";
 
+/**
+ * 归档筛选档键（FIX-10，DIFF-1 #10）：后端 workbuddy_commands.rs 明确「归档过滤由前端执行」，
+ * 全量返回带 archived 标记，故隐藏归档账号必须由本页给档位。键即 testid 后缀
+ * （account-filter-all / -active / -archived），沿用 TRAE attention 档的同一命名习惯。
+ * active = 在册（非归档），与详情页归档开关的「在册」一词同源（detailView ARCHIVE_WORDS.off）。
+ */
+export type WorkBuddyFilter = "all" | "active" | "archived";
+
 /** 忙碌态：builder 只用来算 disabled；按钮忙碌文案覆盖由页面负责。 */
 export interface WorkBuddyAccountsBusy {
   readonly loading: boolean; // 首读
@@ -26,6 +34,8 @@ export interface WorkBuddyAccountsSnapshot {
   readonly checkinOverview: readonly WorkBuddyCheckinAccountStatusDto[]; // get_workbuddy_checkin_overview（逐账号余额面）
   /** 自动签到参与集（list_workbuddy_checkin_accounts；矩阵 #46）：null/缺省 = 未读到 → 详情页给中性说明。 */
   readonly participation?: readonly WorkBuddyCheckinParticipationDto[] | null;
+  /** FIX-10 归档筛选档（全部 / 在册 / 已归档）：后端全量返回 archived 标记，过滤只在前端。 */
+  readonly filter: WorkBuddyFilter;
   readonly sort: "added" | "name"; // U-2 排序档（WB 无签到档；偏好持久化在页面）
   readonly busy: WorkBuddyAccountsBusy;
   readonly nowUnixSeconds: number; // 纯函数不读时钟：凭据判定时刻由调用方注入
@@ -141,16 +151,46 @@ function headerFor(snapshot: WorkBuddyAccountsSnapshot, savedCount: number): Acc
   return { title: ACCOUNT_TEXTS.pageTitle, badges: [], actions };
 }
 
-/** 控件行（旧 L540-549）：WB 无过滤行（attentionFilter=false），排序档按 checkinSort 裁剪。 */
+/**
+ * 归档筛选档（FIX-10）：全部 / 在册 / 已归档。计数口径 = 本档命中数（与可见行同源，
+ * 不拿池总数冒充）；全部档不给计数（与 TRAE attention 档同习惯：只给有区分度的档计数）。
+ * 沿用 TRAE 的「filter × count」写法，选项顺序固定，testid 由 key 派生。
+ */
+const FILTER_KEYS: readonly WorkBuddyFilter[] = ["all", "active", "archived"];
+const FILTER_LABELS: Record<WorkBuddyFilter, string> = { all: "全部", active: "在册", archived: "已归档" };
+
+/** 本档命中的账号（all = 原池；active = 非归档；archived = 归档）。 */
+export function workbuddyFilteredPool(pool: readonly WorkBuddyAccountEntryDto[], filter: WorkBuddyFilter): readonly WorkBuddyAccountEntryDto[] {
+  if (filter === "active") return pool.filter((account) => !account.archived);
+  if (filter === "archived") return pool.filter((account) => account.archived);
+  return pool;
+}
+
+/** 控件行（旧 L540-549 无过滤行）：FIX-10 起给归档筛选三档；排序档按 checkinSort 裁剪。 */
 function filtersFor(snapshot: WorkBuddyAccountsSnapshot): AccountsFiltersView {
   const sortOptions: AccountsOptionView[] = SORT_KEYS
     .filter((key) => key !== "checkin" || CAPS.checkinSort)
     .map((key) => ({ key, label: SORT_LABELS[key], count: null }));
-  return { options: CAPS.attentionFilter ? [{ key: "all", label: "全部", count: null }] : [], active: "all", sortOptions, sort: snapshot.sort };
+  const options: AccountsOptionView[] = CAPS.archiveFilter
+    ? FILTER_KEYS.map((key) => ({
+      key, label: FILTER_LABELS[key],
+      // 全部档不计数：池总数已由 section-caption「N 个」承载，重复一个数字只会误导。
+      count: key === "all" ? null : workbuddyFilteredPool(snapshot.pool, key).length,
+    }))
+    : [];
+  return { options, active: snapshot.filter, sortOptions, sort: snapshot.sort };
 }
 
 /** 空态（旧 L553-556 逐字）：testId 沿用旧实现的空态类名（旧实现无 data-testid）。 */
 const EMPTY: AccountsEmptyView = { description: ACCOUNT_TEXTS.emptyWorkbuddy, actionLabel: null, testId: "workbuddy-page__empty" };
+/**
+ * 过滤空态（FIX-10）：只说明「本档没有」，绝不冒充「一个账号都没有」——
+ * 前者给的是换档线索，后者会让用户以为账号被删了。独立 testId 让两者在 DOM 上可分。
+ */
+const FILTERED_EMPTY: Record<"active" | "archived", AccountsEmptyView> = {
+  active: { description: ACCOUNT_TEXTS.emptyWorkbuddyActive, actionLabel: null, testId: "workbuddy-page__empty-filtered" },
+  archived: { description: ACCOUNT_TEXTS.emptyWorkbuddyArchived, actionLabel: null, testId: "workbuddy-page__empty-filtered" },
+};
 
 /** 快照 → 账号页视图模型（纯函数：同一快照恒得同一视图）。 */
 export function buildWorkBuddyAccountsView(snapshot: WorkBuddyAccountsSnapshot): AccountsView {
@@ -158,17 +198,21 @@ export function buildWorkBuddyAccountsView(snapshot: WorkBuddyAccountsSnapshot):
   const sorted = snapshot.sort === "name"
     ? [...snapshot.pool].sort((a, b) => workbuddyDisplayName(a).localeCompare(workbuddyDisplayName(b), "zh-Hans-CN"))
     : snapshot.pool;
+  // FIX-10：归档隐藏只在前端（后端全量返回 archived 标记）——先按档过滤再算行与计数。
+  const visible = workbuddyFilteredPool(sorted, snapshot.filter);
   return {
     header: headerFor(snapshot, snapshot.pool.filter((account) => !account.discovered_from).length),
     // 旧页面无摘要指标行：计数走骨架 section-caption（旧 L539），诚实留 null。
     stats: null,
     filters: filtersFor(snapshot),
-    rows: sorted.map((account) => poolRow(account, snapshot)),
-    // 计数口径 = 池内账号数（旧骨架 entryCount={pool.length}），与排序/可见行无关。
-    totalCount: snapshot.pool.length,
+    rows: visible.map((account) => poolRow(account, snapshot)),
+    // FIX-10 计数口径 = 过滤后数量（选中档的可见行数），不是池总数。
+    totalCount: visible.length,
     // 批量动作全在页头（旧布局），列表层无独立动作行。
     listActions: [],
-    empty: EMPTY,
+    // 空态三选一：池里本来就没有账号 → 引导添加；本档没命中 → 只报本档为空。
+    empty: snapshot.pool.length > 0 && visible.length === 0 && snapshot.filter !== "all"
+      ? FILTERED_EMPTY[snapshot.filter] : EMPTY,
     // 详情分区（旧 WorkBuddyAccountDetail 六区）归 P4c-7，本 builder 不臆造。
     detail: [],
   };

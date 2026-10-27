@@ -76,7 +76,7 @@ function wbAccount(overrides: Partial<WorkBuddyAccountEntryDto> = {}): WorkBuddy
 }
 
 function wbSnapshot(overrides: Partial<WorkBuddyAccountsSnapshot> = {}): WorkBuddyAccountsSnapshot {
-  return { sessionHealth: null, pool: [wbAccount()], checkinOverview: [], sort: "added", busy: WB_BUSY, nowUnixSeconds: NOW, ...overrides };
+  return { sessionHealth: null, pool: [wbAccount()], checkinOverview: [], filter: "all", sort: "added", busy: WB_BUSY, nowUnixSeconds: NOW, ...overrides };
 }
 
 describe("FIX-19 Badge 语义色类名", () => {
