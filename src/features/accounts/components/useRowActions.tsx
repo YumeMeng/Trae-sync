@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 import { MasterSwitchDialog, type MasterSwitchTarget } from "../../../components/MasterSwitchDialog";
 import { notify } from "../../../platform/notify";
 import type { WorkBuddySwitchDto, WorkBuddySwitchPreviewDto } from "../../../types/product";
-import { safeUiErrorMessage } from "../../../utils/safeUiError";
+import { safeUiErrorMessage, workbuddySwitchFailureCopy } from "../../../utils/safeUiError";
 import { WorkBuddySwitchDialog } from "./WorkBuddySwitchDialog";
 
 /**
@@ -88,8 +88,7 @@ export function useRowActions(input: RowActionsInput): RowActionsResult {
   const wbRef = useRef(false);
   const toolRef = useRef(false);
 
-  // 工具账号选择（旧 L600-619 逐字）：成功先重读缓存再发成功回执；提交后刷新失败只警告，
-  // 不把已完成的选择谎报成失败。
+  // 工具账号选择（旧 L600-619 逐字）：成功先重读缓存再发成功回执；提交后刷新失败只警告，不谎报失败。
   const runTool = useCallback(async (target: RowSwitchTarget) => {
     const seam = inputRef.current.wiring?.tool;
     if (seam === undefined || toolRef.current) return;
@@ -176,7 +175,8 @@ export function useRowActions(input: RowActionsInput): RowActionsResult {
       setWbPreview(null);
       await inputRef.current.onSettled();
     } catch (reason: unknown) {
-      notify.error(`${seam.notifyPrefix}切换未完成——${safeUiErrorMessage(reason, "客户端登录态未被改动，请稍后重试。")}`);
+      // FIX-19R 回滚两态分档（见 workbuddySwitchFailureCopy）。
+      notify.error(`${seam.notifyPrefix}${workbuddySwitchFailureCopy(reason)}`);
     } finally {
       setWbBusy(null);
     }

@@ -149,4 +149,68 @@ describe("WB 行内切号两段式（P4c-9b-2：旧 WorkBuddyPanel 3 例迁到�
     // 未发起 switch（confirmed 入口未触达）。
     expect(callsOf("switch_workbuddy_account")).toBe(0);
   });
+
+  // ===== FIX-19R（DIFF-1 #19）：验证失败的回滚两态必须给两种文案 =====
+  // 旧实现无论后端怎么失败都提示「客户端登录态未被改动」——在「后端已写入目标
+  // 凭据、验证失败且回滚失败」的现场，这句话与事实相反（双重误导）。
+  it("回滚成功（workbuddy_switch_rolled_back）：才可说客户端登录态未被改动", async () => {
+    installBaseRoutes();
+    mockRoute("switch_workbuddy_account", () => Promise.reject("workbuddy_switch_rolled_back"));
+    render(<AccountsPage active={true} productId="workbuddy" />);
+
+    fireEvent.click(await screen.findByTestId("workbuddy-switch-wb-uid-2"));
+    await screen.findByTestId("workbuddy-switch-dialog");
+    fireEvent.click(screen.getByTestId("workbuddy-switch-dialog-confirm"));
+
+    await waitFor(() => {
+      expect(vi.mocked(notify.error)).toHaveBeenCalledWith(
+        expect.stringContaining("已自动还原客户端登录记录"),
+      );
+    });
+    const message = String(vi.mocked(notify.error).mock.calls[0][0]);
+    expect(message).toContain("客户端登录态未被改动");
+    expect(message).not.toContain("可能已登录到目标账号");
+    // 失败不得谎报成功。
+    expect(notify.success).not.toHaveBeenCalled();
+    // 回滚失败现场：弹层保留，用户可重试（登录态未变，可安全重试）。
+    expect(screen.getByTestId("workbuddy-switch-dialog")).toBeInTheDocument();
+  });
+
+  it("回滚失败（workbuddy_switch_rollback_failed）：必须说清可能已改动、要求检查客户端", async () => {
+    installBaseRoutes();
+    mockRoute("switch_workbuddy_account", () => Promise.reject("workbuddy_switch_rollback_failed"));
+    render(<AccountsPage active={true} productId="workbuddy" />);
+
+    fireEvent.click(await screen.findByTestId("workbuddy-switch-wb-uid-2"));
+    await screen.findByTestId("workbuddy-switch-dialog");
+    fireEvent.click(screen.getByTestId("workbuddy-switch-dialog-confirm"));
+
+    await waitFor(() => {
+      expect(vi.mocked(notify.error)).toHaveBeenCalledWith(
+        expect.stringContaining("自动还原客户端登录记录失败"),
+      );
+    });
+    const message = String(vi.mocked(notify.error).mock.calls[0][0]);
+    expect(message).toContain("可能已登录到目标账号");
+    expect(message).toContain("核对当前登录账号");
+    // 关键：回滚失败绝不可声称「登录态未被改动」（本票修的双重误导）。
+    expect(message).not.toContain("客户端登录态未被改动");
+    expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  // 兜底：未知失败码也不得声称登录态未改动（旧实现正是在这里谎报）。
+  it("未知失败码：兜底文案不声称登录态未被改动", async () => {
+    installBaseRoutes();
+    mockRoute("switch_workbuddy_account", () => Promise.reject("workbuddy_data_root_unavailable"));
+    render(<AccountsPage active={true} productId="workbuddy" />);
+
+    fireEvent.click(await screen.findByTestId("workbuddy-switch-wb-uid-2"));
+    await screen.findByTestId("workbuddy-switch-dialog");
+    fireEvent.click(screen.getByTestId("workbuddy-switch-dialog-confirm"));
+
+    await waitFor(() => expect(vi.mocked(notify.error)).toHaveBeenCalled());
+    const message = String(vi.mocked(notify.error).mock.calls[0][0]);
+    expect(message).not.toContain("客户端登录态未被改动");
+    expect(message).toContain("切换未完成");
+  });
 });

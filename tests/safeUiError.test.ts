@@ -5,6 +5,8 @@ import {
   masterArchiveCommitFailure,
   safeUiErrorMessage,
   safeUiRecommendedAction,
+  workbuddySwitchFailureCopy,
+  workbuddySwitchRollbackState,
   STORAGE_UNAVAILABLE_ACTION,
   STORAGE_UNAVAILABLE_MESSAGE,
 } from "../src/utils/safeUiError";
@@ -192,6 +194,57 @@ describe("读取授权失效错误映射", () => {
     expect(isStorageUnavailableError("workbuddy_storage_unavailable")).toBe(true);
     expect(isStorageUnavailableError(STORAGE_UNAVAILABLE_MESSAGE)).toBe(true);
     expect(isStorageUnavailableError("boom")).toBe(false);
+  });
+
+  // ===== FIX-19R（DIFF-1 #19）：切号验证失败的回滚两态必须分档 =====
+  // 后端在验证失败时先恢复 .info 再给码：rolled_back = 登录态确未改动；
+  // rollback_failed = 可能已改动，必须让用户去客户端核对。两态共用一句
+  // 「登录态未被改动」正是本票要修的双重误导。
+  it.each([
+    [
+      "workbuddy_switch_rolled_back",
+      "rolled_back",
+      "切号未完成，已自动还原客户端登录记录：客户端登录态未被改动，可安全重试。",
+      "客户端登录态未被改动，可直接重试切号。",
+    ],
+    [
+      "workbuddy_switch_rollback_failed",
+      "rollback_failed",
+      "切号未完成，且自动还原客户端登录记录失败——客户端当前可能已登录到目标账号，请打开 WorkBuddy 核对当前登录账号（如已切换，可再切回或重新登录）。",
+      "打开 WorkBuddy 核对当前登录账号；如已切到目标账号，可再切回原账号或重新登录。",
+    ],
+  ] as const)("切号回滚两态 %s 分档提示", (code, state, message, action) => {
+    expect(workbuddySwitchRollbackState(code)).toBe(state);
+    expect(workbuddySwitchRollbackState({ code, message: "database detail" })).toBe(state);
+    expect(safeUiErrorMessage(code, "fallback")).toBe(message);
+    expect(safeUiRecommendedAction(code, "fallback")).toBe(action);
+    expect(safeUiErrorMessage(code, "fallback")).not.toContain("workbuddy_switch");
+  });
+
+  it("回滚失败文案绝不声称登录态未被改动，回滚成功才可声称", () => {
+    const rolledBack = workbuddySwitchFailureCopy("workbuddy_switch_rolled_back");
+    const rollbackFailed = workbuddySwitchFailureCopy("workbuddy_switch_rollback_failed");
+    expect(rolledBack).toContain("客户端登录态未被改动");
+    expect(rollbackFailed).not.toContain("客户端登录态未被改动");
+    expect(rollbackFailed).toContain("可能已登录到目标账号");
+    expect(rollbackFailed).toContain("核对");
+    expect(rolledBack).not.toBe(rollbackFailed);
+    // 兜底（未知错误）也不得声称未改动：旧实现正是在这里谎报。
+    const fallback = workbuddySwitchFailureCopy("some_unknown_switch_error");
+    expect(fallback).not.toContain("客户端登录态未被改动");
+    expect(fallback).toContain("请稍后重试");
+  });
+
+  it("回滚两态与普通校验失败不共用文案（专码优先）", () => {
+    const verifyFailed = safeUiErrorMessage("workbuddy_switch_verify_failed", "fallback");
+    expect(verifyFailed).toBe("切号后校验未通过（客户端登录账号与目标不符），请重试；反复失败请反馈。");
+    expect(safeUiErrorMessage("workbuddy_switch_rolled_back", "fallback")).not.toBe(verifyFailed);
+    expect(safeUiErrorMessage("workbuddy_switch_rollback_failed", "fallback")).not.toBe(verifyFailed);
+    // 复合错误串（Tauri 包装）同样命中专码。
+    expect(
+      workbuddySwitchRollbackState({ code: "command_error", message: "workbuddy_switch_rollback_failed" }),
+    ).toBe("rollback_failed");
+    expect(workbuddySwitchRollbackState("workbuddy_switch_verify_failed")).toBeNull();
   });
 
   // P0-3：refresh 失效链熔断（自动刷新已停止）与普通刷新失败必须区分——

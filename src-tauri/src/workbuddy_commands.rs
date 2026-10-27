@@ -784,10 +784,17 @@ pub struct WorkBuddySwitchPreviewDto {
 
 /// WorkBuddy 切号（**单次确认入口**；P19.1② 自动过户编排生产装配）。
 ///
-/// 编排 = 读切号前 .info uid → 写目标凭据（ToolEnvelope AES-256-GCM 信封，
-/// 取自账号池；前置进程纪律 observe/close）→ 验证 → 显式方向自动过户
-/// （含软删行；cloud 红线不碰）→ 冷启动 → 强验证。过户失败不回滚切号
-/// （失败如实报因在回执 transfer_error）。
+/// 编排 = 读切号前 .info uid → **写前滚动单备份**（`{info}.switch-bak`，
+/// FIX-19R）→ 写目标凭据（ToolEnvelope AES-256-GCM 信封，取自账号池；
+/// 前置进程纪律 observe/close）→ 验证 → 显式方向自动过户（含软删行；
+/// cloud 红线不碰）→ 冷启动 → 强验证。
+///
+/// 两处失败纪律（FIX-19R 起不同）：
+/// - **切号验证失败即回滚**：`.info` 字节级恢复原内容后报
+///   `workbuddy_switch_rolled_back`（客户端登录态确未改动）；恢复失败报
+///   `workbuddy_switch_rollback_failed`（客户端可能已是目标账号，前端必须
+///   要求人工核对）；切号成功路径清理 `.switch-bak`。
+/// - **过户失败不回滚切号**（失败如实报因在回执 transfer_error）。
 #[tauri::command]
 pub(crate) async fn switch_workbuddy_account(
     target_account_id: String,
@@ -814,7 +821,8 @@ fn switch_workbuddy_account_blocking(
     use traesync_infrastructure::workbuddy_credential as credential;
     use traesync_infrastructure::workbuddy_switch_experiment as experiment;
     use traesync_infrastructure::workbuddy_switch_flow::{
-        switch_with_auto_transfer, SwitchFlowDeps, SwitchFlowError, TransferFlowResult,
+        capture_switch_rollback_material, switch_with_auto_transfer, SwitchFlowDeps,
+        SwitchFlowError, TransferFlowResult,
     };
     use traesync_infrastructure::workbuddy_transfer as transfer;
 
@@ -926,8 +934,13 @@ fn switch_workbuddy_account_blocking(
     // 切号成功后退休登出标记（任务 1 / P2-345）：写凭据 + 验证通过即视为已登录，
     // `.logged-out` 若残留会让客户端把新凭据仍当「已登出」（WorkDaddy retireLogoutMarker 同语义）。
     let retire_marker = || credential::retire_logout_marker(DEFAULT_AUTH_ID);
+    // FIX-19R 回滚材料：切号写凭据**之前**的原 .info 字节面（写前备份 +
+    // 验证失败回滚 + 成功清理全在编排内核；组合根只提供原始字节与路径）。
+    let rollback_material = credential::auth_dir()
+        .map(|dir| capture_switch_rollback_material(&dir, DEFAULT_AUTH_ID));
     let deps = SwitchFlowDeps {
         read_current_uid: &read_current_uid,
+        rollback: rollback_material.as_ref(),
         run_experiment: &run_experiment,
         verify_switch: &verify_switch,
         retire_logout_marker: Some(&retire_marker),

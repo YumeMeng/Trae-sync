@@ -788,6 +788,19 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     /workbuddy_switch_pipe_unavailable/i,
     "当前 WorkBuddy 客户端版本未开放切号通道（wbipc 协议面无 auth 写方法），账号切换机制需要重新设计；客户端登录态未被改动。",
   ],
+  // ===== FIX-19R（DIFF-1 #19）：切号验证失败的回滚两态 =====
+  // 后端在验证失败时先按字节级纪律恢复 .info，再按恢复结果给码。两态语义
+  // 相反，绝不能共用一句文案：回滚成功 = 客户端登录态确未改动；回滚失败 =
+  // 客户端可能已登录到目标账号（必须让用户去客户端核对）。两码必须排在
+  // 下方 /workbuddy_switch_verify_failed/ 之前（专码优先，防止将来加通配被截胡）。
+  [
+    /workbuddy_switch_rollback_failed/i,
+    "切号未完成，且自动还原客户端登录记录失败——客户端当前可能已登录到目标账号，请打开 WorkBuddy 核对当前登录账号（如已切换，可再切回或重新登录）。",
+  ],
+  [
+    /workbuddy_switch_rolled_back/i,
+    "切号未完成，已自动还原客户端登录记录：客户端登录态未被改动，可安全重试。",
+  ],
   [
     /workbuddy_switch_verify_failed/i,
     "切号后校验未通过（客户端登录账号与目标不符），请重试；反复失败请反馈。",
@@ -858,6 +871,40 @@ export function masterArchiveCommitFailure(error: unknown): "unknown" | "committ
 }
 
 /**
+ * FIX-19R（DIFF-1 #19）切号回滚两态判定：后端按「验证失败后的恢复结果」给码。
+ * - `"rolled_back"`：`.info` 已逐字节恢复原内容，客户端登录态确未改动；
+ * - `"rollback_failed"`：恢复失败，客户端可能已是目标账号（必须人工核对）；
+ * - `null`：不是回滚两态（调用方走通用映射）。
+ */
+export function workbuddySwitchRollbackState(
+  error: unknown,
+): "rolled_back" | "rollback_failed" | null {
+  const text = errorText(error);
+  if (/workbuddy_switch_rollback_failed/i.test(text)) return "rollback_failed";
+  if (/workbuddy_switch_rolled_back/i.test(text)) return "rolled_back";
+  return null;
+}
+
+/**
+ * FIX-19R：WB 切号失败的整句文案（按回滚两态分档；返回「切换未完成…」全句，
+ * 调用方只加产品前缀）。
+ *
+ * 为什么要单独一层：旧实现的兜底句是「客户端登录态未被改动」——在「后端已写入
+ * 目标凭据、验证失败且回滚失败」的现场，这句话与事实相反（双重误导）。只有
+ * 明确收到「已回滚」码时才可以声称登录态未被改动；其余一律要求用户自行核对。
+ */
+export function workbuddySwitchFailureCopy(error: unknown): string {
+  const state = workbuddySwitchRollbackState(error);
+  if (state === "rollback_failed") {
+    return "切换未完成，且自动还原客户端登录记录失败——客户端当前可能已登录到目标账号，请打开 WorkBuddy 核对当前登录账号（如已切换，可再切回或重新登录）。";
+  }
+  if (state === "rolled_back") {
+    return "切换未完成，已自动还原客户端登录记录：客户端登录态未被改动，可安全重试。";
+  }
+  return `切换未完成——${safeUiErrorMessage(error, "请稍后重试；若客户端登录账号与预期不符，请在 WorkBuddy 中重新登录。")}`;
+}
+
+/**
  * 将后端异常映射为不会暴露路径、密钥或认证正文的界面提示。
  * 例外（P11-5）：副环境删除残留目录的错误码自带完整路径
  * （environment_delete_failed_residue:{path}）——路径就是用户手动清理的
@@ -896,6 +943,13 @@ export function safeUiRecommendedAction(error: unknown, fallback: string): strin
   if (/workbuddy_storage_unavailable/i.test(text)) return STORAGE_UNAVAILABLE_ACTION;
   if (/checkin_http_disabled/i.test(text)) {
     return "继续使用历史扫描或账号切换；真实签到需等待独立能力 Gate 开放。";
+  }
+  // FIX-19R：回滚两态各给一个可执行动作（回滚失败必须人工核对客户端）。
+  if (/workbuddy_switch_rollback_failed/i.test(text)) {
+    return "打开 WorkBuddy 核对当前登录账号；如已切到目标账号，可再切回原账号或重新登录。";
+  }
+  if (/workbuddy_switch_rolled_back/i.test(text)) {
+    return "客户端登录态未被改动，可直接重试切号。";
   }
   if (/account_profile_store_busy/i.test(text)) {
     return "等待另一实例完成账号档案更新后再重试。";
