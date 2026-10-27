@@ -97,6 +97,10 @@ pub struct SwitchFlowDeps<'a> {
     pub run_experiment: &'a dyn Fn() -> Result<ExperimentReceipt, ExperimentError>,
     /// 切号验证：读 .info 当前账号（快照 uid）。
     pub verify_switch: &'a dyn Fn() -> Result<String, SwitchFlowError>,
+    /// 清除登出标记（WorkDaddy `retireLogoutMarker` 同语义）：验证通过后调用，
+    /// 删掉 `{会话文件}.logged-out`——否则客户端把刚写入的新凭据仍当「已登出」
+    /// （切号/捕获成功后必须退休标记）。None = 不处理（离线状态机测试可不注入）。
+    pub retire_logout_marker: Option<&'a dyn Fn() -> bool>,
     /// 过户执行（显式方向 current/previous 由内核传入；实现内部
     /// build_transfer_plan → 零行转 Nothing → transfer_sessions）。
     pub run_transfer: &'a dyn Fn(&str, &str) -> Result<TransferFlowResult, TransferError>,
@@ -127,6 +131,12 @@ pub fn switch_with_auto_transfer(
     let verified_uid = (deps.verify_switch)()?;
     if verified_uid != target_uid {
         return Err(SwitchFlowError::SwitchVerifyFailed);
+    }
+    // 3.5) 退休登出标记（WorkDaddy `retireLogoutMarker` 同语义）：新凭据已写入且
+    //      验证通过，残留的 `{会话文件}.logged-out` 会让客户端把本次登录仍判成
+    //      「已登出」——必须在切号成功后立即删除（幂等：无标记时无副作用）。
+    if let Some(retire) = deps.retire_logout_marker {
+        retire();
     }
     // 4) 自动过户（显式方向；失败不回滚切号——失败转回执字段）。
     let mut outcome = SwitchFlowOutcome {
@@ -242,6 +252,7 @@ mod tests {
             observe: &|| unreachable!(),
             close: &|| unreachable!(),
             start: None,
+            retire_logout_marker: None,
             post_verify: None,
         };
         assert_eq!(
@@ -275,6 +286,7 @@ mod tests {
             observe: &|| unreachable!(),
             close: &|| unreachable!(),
             start: None,
+            retire_logout_marker: None,
             post_verify: None,
         };
         assert_eq!(
@@ -327,6 +339,7 @@ mod tests {
                 true
             },
             start: Some(&|| true),
+            retire_logout_marker: None,
             post_verify: Some(&|| Some("active".to_string())),
         };
         let outcome = switch_with_auto_transfer("uid-b", &deps).unwrap();
@@ -369,6 +382,7 @@ mod tests {
             observe: &|| ClientProcessState::NotRunning,
             close: &|| unreachable!("NotRunning 不需要关闭"),
             start: Some(&|| true),
+            retire_logout_marker: None,
             post_verify: None,
         };
         let outcome = switch_with_auto_transfer("uid-b", &deps).unwrap();
@@ -403,6 +417,7 @@ mod tests {
             observe: &|| ClientProcessState::Unknown,
             close: &|| unreachable!(),
             start: Some(&|| false),
+            retire_logout_marker: None,
             post_verify: None,
         };
         let outcome = switch_with_auto_transfer("uid-b", &deps).unwrap();
@@ -437,6 +452,7 @@ mod tests {
             observe: &|| ClientProcessState::NotRunning,
             close: &|| unreachable!(),
             start: None,
+            retire_logout_marker: None,
             post_verify: None,
         };
         let outcome = switch_with_auto_transfer("uid-b", &deps).unwrap();
@@ -447,5 +463,83 @@ mod tests {
         );
         assert!(outcome.transfer_error.is_none());
         assert!(!outcome.restarted, "start 缺省 = 跳过，回执如实");
+    }
+
+    /// 任务 1（P2-345）：切号成功后清除 `.logged-out` 标记——
+    /// 真实临时目录 + 真实删除动作（标记存在 → 切号成功 → 标记消失）。
+    #[test]
+    fn successful_switch_retires_logout_marker() {
+        use crate::workbuddy_credential::{logout_marker_file_in, retire_logout_marker_at};
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("workbuddy-desktop.info.logged-out");
+        std::fs::write(&marker, "2026-10-27T00:00:00.000Z").unwrap();
+        assert!(marker.exists(), "前置：标记存在");
+        let retire = || retire_logout_marker_at(&marker);
+        let deps = SwitchFlowDeps {
+            read_current_uid: &|| Ok("uid-a".to_string()),
+            run_experiment: &|| {
+                Ok(ExperimentReceipt {
+                    mode: crate::workbuddy_switch_experiment::WriteMode::ToolEnvelope,
+                    backup_path: std::path::PathBuf::from("bak"),
+                    wrote_info: true,
+                    cold_started: false,
+                    post_status: None,
+                    post_uid: Some("uid-b".to_string()),
+                })
+            },
+            verify_switch: &|| Ok("uid-b".to_string()),
+            retire_logout_marker: Some(&retire),
+            run_transfer: &|_, _| Ok(TransferFlowResult::Nothing { current_sessions: 0 }),
+            observe: &|| ClientProcessState::NotRunning,
+            close: &|| unreachable!(),
+            start: None,
+            post_verify: None,
+        };
+        let outcome = switch_with_auto_transfer("uid-b", &deps).unwrap();
+        assert!(outcome.switched);
+        assert!(!marker.exists(), "切号成功 → 标记必须消失（否则客户端误判已登出）");
+        // 幂等：再次退休（标记已不存在）不报错。
+        assert!(!logout_marker_file_in(&temp.path().join("workbuddy-desktop.info")).exists());
+        assert!(!retire());
+    }
+
+    /// 任务 1 反向：切号失败（验证不符）→ 标记保留（失败现场不得抹掉登出事实）。
+    #[test]
+    fn failed_switch_keeps_logout_marker() {
+        use crate::workbuddy_credential::retire_logout_marker_at;
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("workbuddy-desktop.info.logged-out");
+        std::fs::write(&marker, "2026-10-27T00:00:00.000Z").unwrap();
+        let retire_calls = Cell::new(0u32);
+        let retire = || {
+            retire_calls.set(retire_calls.get() + 1);
+            retire_logout_marker_at(&marker)
+        };
+        let deps = SwitchFlowDeps {
+            read_current_uid: &|| Ok("uid-a".to_string()),
+            run_experiment: &|| {
+                Ok(ExperimentReceipt {
+                    mode: crate::workbuddy_switch_experiment::WriteMode::ToolEnvelope,
+                    backup_path: std::path::PathBuf::from("bak"),
+                    wrote_info: true,
+                    cold_started: false,
+                    post_status: None,
+                    post_uid: Some("uid-b".to_string()),
+                })
+            },
+            verify_switch: &|| Ok("uid-a".to_string()), // 客户端并发改回 = 切号失败
+            retire_logout_marker: Some(&retire),
+            run_transfer: &|_, _| unreachable!("切号失败不进过户"),
+            observe: &|| unreachable!(),
+            close: &|| unreachable!(),
+            start: None,
+            post_verify: None,
+        };
+        assert_eq!(
+            switch_with_auto_transfer("uid-b", &deps).unwrap_err(),
+            SwitchFlowError::SwitchVerifyFailed
+        );
+        assert_eq!(retire_calls.get(), 0, "切号未成功不得退休标记");
+        assert!(marker.exists(), "切号失败 → 标记保留");
     }
 }

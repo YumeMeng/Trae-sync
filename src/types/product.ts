@@ -59,15 +59,9 @@ export interface WorkBuddySessionHealthDto {
   readonly captured_in_pool: boolean;
 }
 
-/** WorkBuddy 签到状态（脱敏；不含令牌）。 */
-export interface WorkBuddyCheckinStatusDto {
-  readonly today_checked_in: boolean;
-  readonly streak_days: number;
-  readonly daily_credit: number;
-  readonly total_credits: number;
-  /** 签到日期（YYYY-MM-DD，倒序）；per-account 命令（P19-B5）返回，单账号旧命令可缺省。 */
-  readonly checkin_dates?: readonly string[];
-}
+// 任务 2（P2-345）：原 `WorkBuddyCheckinStatusDto`（仅 workbuddy_checkin_status 单账号
+// 封装使用）已随该封装一并删除——逐账号状态口径改由
+// `WorkBuddyCheckinAccountStatusDto`（get_workbuddy_checkin_overview）承载。
 
 /**
  * WB 逐账号签到状态条目（P19-B5 get_workbuddy_checkin_overview 回执；矩阵 #43/#48）。
@@ -132,12 +126,9 @@ export interface WorkBuddyCheckinParticipationDto {
   readonly enabled: boolean;
 }
 
-/** WorkBuddy 签到领取回执（verified = 复核翻转确认真实入账）。 */
-export interface WorkBuddyCheckinClaimDto {
-  readonly credit: number;
-  readonly streak_days: number;
-  readonly verified: boolean;
-}
+// 任务 2（P2-345）：原 `WorkBuddyCheckinClaimDto`（仅 workbuddy_checkin_claim_profile
+// 单账号封装使用）已随该封装一并删除——领取回执口径由
+// `WorkBuddyCheckinBatchItemDto`（claim_batch 逐条回执）承载。
 
 /**
  * P19.1② WorkBuddy 切号回执（switch_workbuddy_account 返回；脱敏——账号

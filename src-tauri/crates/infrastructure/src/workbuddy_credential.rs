@@ -100,6 +100,20 @@ pub fn logout_marker_file_in(session_path: &Path) -> PathBuf {
     session_path.with_file_name(name)
 }
 
+/// 清除登出标记（WorkDaddy `retireLogoutMarker` 同语义：登录/切号成功后删除
+/// `{会话文件}.logged-out`，避免客户端把已恢复的会话误判为「已登出」）。
+///
+/// 返回 true = 实际删除了标记；false = 标记本就不存在或删除失败（幂等：
+/// 失败不向上报错——切号本身已成功，残留标记下次切号/捕获再清）。
+pub fn retire_logout_marker(auth_id: &str) -> bool {
+    logout_marker_file(auth_id).is_some_and(|path| retire_logout_marker_at(&path))
+}
+
+/// 纯路径版本（测试注入用；语义同 [`retire_logout_marker`]）。
+pub fn retire_logout_marker_at(marker_path: &Path) -> bool {
+    fs::remove_file(marker_path).is_ok()
+}
+
 /// 加密字段信封：`{$wbEncrypted: 1, envelope: <base64>}`（值不解析，
 /// 只识别形态）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -729,6 +743,24 @@ mod tests {
             session_status_with(Some(&snapshot), false, 1794900000000),
             WorkBuddySessionStatus::FullyExpired
         );
+    }
+
+    /// 任务 1（P2-345）：退休登出标记——存在即删除；不存在幂等返回 false（不报错）。
+    #[test]
+    fn retire_logout_marker_removes_marker_and_is_idempotent() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = auth_dir_in(root.path());
+        fs::create_dir_all(&dir).unwrap();
+        let marker = logout_marker_file_in(&session_file_in(&dir, DEFAULT_AUTH_ID));
+        // 标记不存在：幂等 false，不产生副作用。
+        assert!(!retire_logout_marker_at(&marker));
+        // 标记存在：删除成功 → true，标记消失。
+        fs::write(&marker, "2026-10-27T00:00:00.000Z").unwrap();
+        assert!(marker.exists());
+        assert!(retire_logout_marker_at(&marker));
+        assert!(!marker.exists(), "切号/捕获成功后标记必须消失");
+        // 再退休一次：已无标记 → false（幂等，重复调用安全）。
+        assert!(!retire_logout_marker_at(&marker));
     }
 
     /// 登出标记优先于快照内容（与客户端 restore 语义一致）。

@@ -78,7 +78,9 @@ export interface PluginWorkbenchView {
 }
 /** 库体检五项（WB 专属）：孤儿正文/缺失正文/软删规模/外部目录/归并候选；candidates 每项 canonical 在前。 */
 export interface CheckupItemView { readonly id: string; readonly label: string; readonly value: string; readonly hint: string | null }
-export interface CheckupView { readonly testId: string; readonly title: string; readonly items: readonly CheckupItemView[]; readonly candidates: readonly { readonly canonical: string; readonly variants: readonly string[] }[]; readonly action: LibraryActionView; readonly idleNote: string; }
+export interface CheckupView { readonly testId: string; readonly title: string; readonly items: readonly CheckupItemView[]; readonly candidates: readonly { readonly canonical: string; readonly variants: readonly string[] }[]; readonly action: LibraryActionView; readonly idleNote: string;
+  /** 归并候选的逐组入口（含 testId / disabledReason / hint）；缺省时渲染层按 candidates 派生（旧 WB456 锚点口径）。 */
+  readonly mergeEntries?: readonly LibraryActionView[] }
 /** 库信息行：value=null 即不渲染（只读库不冒充「未登录」）；titleAttr=悬浮完整路径。 */
 export interface LibraryInfoItemView { readonly id: string; readonly testId: string; readonly label: string; readonly value: string | null; readonly titleAttr: string | null; }
 /** 备份对比区块（只读）：基准切换 + 差异摘要 + 丢失候选 + 恢复指引；不自动改动任何数据。 */

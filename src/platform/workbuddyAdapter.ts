@@ -2,9 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   WorkBuddyCheckinAccountStatusDto,
   WorkBuddyCheckinBatchItemDto,
-  WorkBuddyCheckinClaimDto,
   WorkBuddyCheckinParticipationDto,
-  WorkBuddyCheckinStatusDto,
   WorkBuddyDeepHealthDto,
   WorkBuddyGrowthAccountDto,
   WorkBuddyGrowthClaimDto,
@@ -67,10 +65,10 @@ export function listWorkBuddyAccounts(): Promise<readonly WorkBuddyAccountEntryD
   return invoke<readonly WorkBuddyAccountEntryDto[]>("list_workbuddy_accounts");
 }
 
-/** 查询直连签到状态（借客户端运行时解密，客户端可关可开）。 */
-export function fetchWorkBuddyCheckinStatus(): Promise<WorkBuddyCheckinStatusDto> {
-  return invoke<WorkBuddyCheckinStatusDto>("workbuddy_checkin_status");
-}
+// 任务 2（P2-345）死代码清理：原 `fetchWorkBuddyCheckinStatus`（workbuddy_checkin_status）
+// 封装已删除——全仓零调用点，功能由 `fetchWorkBuddyCheckinOverview`
+// （get_workbuddy_checkin_overview，逐账号 status 聚合，含 checkin_dates）完整覆盖。
+// 后端命令保留（lib.rs 注册不动），仅前端封装不再重复一条等价入口。
 
 /**
  * 逐账号签到状态批查（P19-B5；矩阵 #43 聚合 + #48 单账号刷新）。
@@ -90,10 +88,10 @@ export function listWorkBuddyCheckinAccounts(): Promise<readonly WorkBuddyChecki
   return invoke<readonly WorkBuddyCheckinParticipationDto[]>("list_workbuddy_checkin_accounts");
 }
 
-/** 按账号领取今日签到（矩阵 #56；幂等：AlreadyCheckedIn → credit=0 verified=true）。 */
-export function claimWorkBuddyCheckinProfile(profileId: string): Promise<WorkBuddyCheckinClaimDto> {
-  return invoke<WorkBuddyCheckinClaimDto>("workbuddy_checkin_claim_profile", { profileId });
-}
+// 任务 2（P2-345）：原 `claimWorkBuddyCheckinProfile`（workbuddy_checkin_claim_profile）
+// 封装已删除——零调用点；单账号领取语义由 `claimWorkBuddyCheckinBatch([profileId])`
+// 覆盖（签到页行内单签实际即走该路径，后端 fail-soft 逐条回执，幂等语义不变）。
+// 后端命令保留（lib.rs 注册不动）。
 
 /**
  * 批量签到（矩阵 #51 一键签到）：后端顺序执行、fail-soft 逐条回执

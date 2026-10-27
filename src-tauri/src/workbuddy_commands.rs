@@ -660,6 +660,10 @@ pub(crate) async fn capture_workbuddy_account(
         let store = WorkBuddyLoginStore::new(login_root);
         let record = capture_workbuddy_login_from_machine(&client_exe, &store, unix_ms_now())
             .map_err(|error| format!("{}:{:?}", error.code(), error))?;
+        // 任务 1（P2-345）：捕获成功 = 登录态已确认可用 → 退休 `.logged-out`
+        // 标记（WorkDaddy retireLogoutMarker 同语义）。残留标记会让客户端把
+        // 刚捕获的会话仍判成「已登出」，下次打开就提示重新登录。
+        traesync_infrastructure::workbuddy_credential::retire_logout_marker(DEFAULT_AUTH_ID);
         Ok(record.summary())
     })
     .await
@@ -919,10 +923,14 @@ fn switch_workbuddy_account_blocking(
         );
         Some(session_status_str(status).to_string())
     };
+    // 切号成功后退休登出标记（任务 1 / P2-345）：写凭据 + 验证通过即视为已登录，
+    // `.logged-out` 若残留会让客户端把新凭据仍当「已登出」（WorkDaddy retireLogoutMarker 同语义）。
+    let retire_marker = || credential::retire_logout_marker(DEFAULT_AUTH_ID);
     let deps = SwitchFlowDeps {
         read_current_uid: &read_current_uid,
         run_experiment: &run_experiment,
         verify_switch: &verify_switch,
+        retire_logout_marker: Some(&retire_marker),
         run_transfer: &run_transfer,
         observe: &observe,
         close: &close,
