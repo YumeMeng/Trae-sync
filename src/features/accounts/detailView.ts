@@ -6,7 +6,7 @@ import type { AccountView } from "../../platform/accountAdapter";
 import type { CheckinOverviewEntryDto, TraeInstanceStateDto } from "../../types/account_switch";
 import type { WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto } from "../../types/product";
 import { displayMobile, effectiveDisplayName, workbuddyDisplayName } from "../../utils/accountDisplay";
-import { formatCredits } from "../../utils/format";
+import { formatCredits, formatCreditsPrecise } from "../../utils/format";
 import { safeUiErrorMessage } from "../../utils/safeUiError";
 import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountCapabilities, type AccountDetailFieldView, type AccountRowView, type DetailActionView, type DetailFieldView, type DetailSectionView, type DetailViewModel } from "./config";
 /** TRAE 数据面：checkin=真实总览（旧 AccountDetail）/ pool=适配器池（旧 AdapterAccountDetail）。 */
@@ -52,7 +52,7 @@ const ARCHIVE_WORDS = { on: "已归档", off: "在册" } as const;
 const WB_CREDITS = "workbuddy-detail-credits"; // WB 余额四态（逐字）：未获取 / 查询失败 / 余额查询失败（含原因）/ 真实数值（0 照实）
 const wbBalance = (o: WorkBuddyCheckinAccountStatusDto | null): Row => (o === null ? [WB_CREDITS, "积分余额", "未获取"]
   : o.error !== null ? [WB_CREDITS, "积分余额", "查询失败（签到状态读取失败）", "warn"]
-  : o.credits_balance !== null ? [WB_CREDITS, "积分余额", formatCredits(o.credits_balance)]
+  : o.credits_balance !== null ? [WB_CREDITS, "积分余额", formatCreditsPrecise(o.credits_balance)]
   // balance_error 为 null 表示「余额查询本身没报错，但没拿到数值」——不能因此谎报失败原因；
   // 有错误码才带原因（2026-10-27：原三元写反，无错时也硬贴「余额查询失败」）。
   : [WB_CREDITS, "积分余额", o.balance_error === null ? "余额未获取" : `余额查询失败（${safeUiErrorMessage(o.balance_error, "请稍后刷新。")}）`, "warn"]);

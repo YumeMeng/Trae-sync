@@ -1,6 +1,6 @@
 import type { OverviewSnapshot } from "../../platform/overview";
 import { workbuddyDisplayName } from "../../utils/accountDisplay";
-import { formatCredits } from "../../utils/format";
+import { formatCredits, formatCreditsPrecise } from "../../utils/format";
 import {
   EMPTY_VIEW,
   formatLastActive,
@@ -135,7 +135,8 @@ function balanceStat(
   return {
     key: "balance",
     label: "积分余额",
-    value: accountCount > 0 ? formatCredits(total) : "—",
+    // 余额合计是 WB 口径（2 位小数），与账号页/详情页一致；签到累计仍用 1 位。
+      value: accountCount > 0 ? formatCreditsPrecise(total) : "—",
     note: known.length > 0 && known.length < accountCount
       ? `${known.length}/${accountCount} 账号已获取`
       : undefined,

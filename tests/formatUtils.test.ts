@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fillTemplate, formatCredits } from "../src/utils/format";
+import { fillTemplate, formatCredits, formatCreditsPrecise } from "../src/utils/format";
 
 // FIX-15a：utils/format 是积分格式化与占位符填充的唯一实现。
 // 本用例的期望值逐条来自合并前的对照证据（5 份 / 3 份旧实现的同输入同输出），
@@ -59,5 +59,27 @@ describe("fillTemplate（{name} 占位替换，缺键保留原样）", () => {
     expect(fillTemplate("{count} 个会话", { count: 0 })).toBe("0 个会话");
     expect(fillTemplate("{v}", { v: null as unknown as string })).toBe("null");
     expect(fillTemplate("{v}", { v: true as unknown as string })).toBe("true");
+  });
+});
+
+describe("formatCreditsPrecise（WB 余额 2 位小数口径）", () => {
+  it("保留 2 位小数（官方客户端 toFixed(2) 口径）", () => {
+    expect(formatCreditsPrecise(2103.03000072)).toBe("2103.03");
+    expect(formatCreditsPrecise(1216.07000139)).toBe("1216.07");
+    expect(formatCreditsPrecise(0.005)).toBe("0.01");
+  });
+
+  it("整数不带小数点", () => {
+    expect(formatCreditsPrecise(100)).toBe("100");
+    expect(formatCreditsPrecise(2103)).toBe("2103");
+  });
+
+  it("与 TRAE 的 1 位口径在边界值上确实不同（防止误合并回一个函数）", () => {
+    // 1.05：1 位 → "1.1"，2 位 → "1.05"
+    expect(formatCredits(1.05)).toBe("1.1");
+    expect(formatCreditsPrecise(1.05)).toBe("1.05");
+    // 2103.03：1 位会丢成 "2103"，2 位才是 "2103.03"
+    expect(formatCredits(2103.03)).toBe("2103");
+    expect(formatCreditsPrecise(2103.03)).toBe("2103.03");
   });
 });

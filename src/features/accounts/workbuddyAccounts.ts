@@ -6,7 +6,7 @@ import { deriveWorkBuddyPoolLoginState, type LoginSlotState } from "../../compon
 import type { WorkBuddyAccountEntryDto, WorkBuddyCheckinAccountStatusDto, WorkBuddyCheckinParticipationDto, WorkBuddySessionHealthDto, WorkBuddySkippedRecordDto,
 } from "../../types/product";
 import { workbuddyDisplayName } from "../../utils/accountDisplay";
-import { formatCredits } from "../../utils/format";
+import { formatCreditsPrecise } from "../../utils/format";
 import { ACCOUNT_TEXTS, accountCapabilitiesFor, type AccountActionView, type AccountBadgeView, type AccountMetricView, type AccountRowView, type AccountsEmptyView, type AccountsFiltersView, type AccountsOptionView, type AccountsView, type AccountsSkippedRecordsView, type AccountTone } from "./config";
 
 /**
@@ -96,7 +96,7 @@ function balanceMetric(row: WorkBuddyCheckinAccountStatusDto | null): AccountMet
   if (row.error) return { label: "积分余额", value: "查询失败", tone: "warn" };
   if (row.credits_balance == null) return { label: "积分余额", value: "余额查询失败", tone: "warn" };
   // 服务端给带小数的字符串（2103.03000072），官方 UI 显示 2103.03；保留一位小数。
-  return { label: "积分余额", value: formatCredits(row.credits_balance), tone: "neutral" };
+  return { label: "积分余额", value: formatCreditsPrecise(row.credits_balance), tone: "neutral" };
 }
 
 /** meta 行（旧 L408-416）：有效期 / 更新于 / 本期累计 / 脱敏手机号，空段不进文案。 */
