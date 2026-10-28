@@ -171,6 +171,7 @@ impl ReqwestWorkBuddyLoginHttp {
     pub fn new() -> Self {
         Self {
             client: reqwest::blocking::Client::builder()
+                .user_agent(crate::workbuddy_checkin::WORKBUDDY_USER_AGENT)
                 .timeout(Duration::from_secs(30))
                 .build()
                 .expect("reqwest client"),

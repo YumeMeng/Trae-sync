@@ -84,6 +84,13 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   // ===== P19.2⑤ WorkBuddy 余额诊断（be dbd46a0 契约）：balance_error 稳定码 =====
   //（必须位于下方 /auth_mismatch/ 通用通配之前，专码优先命中）
+  // 2026-10-28 真机：服务端对**无 User-Agent** 的余额请求返回 403
+  // {"code":10085,"msg":"请求不合法"}——这不是凭据失效，旧文案会误导用户去
+  // 重新登录。请求侧已补 UA；此处给一条不指错方向的人话兜底。
+  [
+    /workbuddy_balance_rejected:api_10085/i,
+    "余额请求被服务端风控拒绝（请求特征不合法），请升级到最新版本后重试；这不是账号凭据问题，无需重新登录。",
+  ],
   [
     /workbuddy_balance_auth_mismatch/i,
     "登录凭据已失效，请重新捕获该账号（客户端重新登录后「保存当前登录账号」或重新添加）。",

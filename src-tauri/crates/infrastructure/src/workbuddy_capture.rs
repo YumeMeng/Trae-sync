@@ -234,6 +234,7 @@ fn fetch_masked_phone_best_effort(domain: &str, access_token: &str, uid: &str) -
     }
     let url = format!("https://{}/v2/plugin/accounts", domain.trim());
     let client = match reqwest::blocking::Client::builder()
+        .user_agent(crate::workbuddy_checkin::WORKBUDDY_USER_AGENT)
         .timeout(Duration::from_secs(10))
         .build()
     {

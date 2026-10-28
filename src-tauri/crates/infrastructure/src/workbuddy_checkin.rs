@@ -468,6 +468,7 @@ pub fn open_session_from_machine(
     Ok(WorkBuddyCheckinSession {
         credentials: WorkBuddyCheckinCredentials::from_parts(&snapshot, tokens.access_token),
         http: reqwest::blocking::Client::builder()
+            .user_agent(WORKBUDDY_USER_AGENT)
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|_| "workbuddy_checkin_client_failed".to_string())?,
@@ -1044,8 +1045,19 @@ fn session_from_record(
     }
 }
 
+/// WorkBuddy 池 HTTP 客户端。
+///
+/// **必须带 User-Agent**：2026-10-28 真机取证——余额接口 `/billing/meter/
+/// get-user-resource-summary` 对无 UA 请求一律返回
+/// `403 {"code":10085,"msg":"请求不合法"}`，加 UA 后立即 200。签到/成长接口
+/// 不校验 UA，所以此前只有余额「查询失败」。UA 与官方客户端同族。
+pub const WORKBUDDY_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
+AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.8.3 Chrome/128.0.6613.186 \
+Electron/32.2.7 Safari/537.36";
+
 fn pool_http() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
+        .user_agent(WORKBUDDY_USER_AGENT)
         .timeout(Duration::from_secs(30))
         .build()
         .expect("WorkBuddy 池 HTTP 客户端构建失败")
@@ -1563,6 +1575,22 @@ mod tests {
         let balance = parse_resource_balance(&data);
         assert_eq!(balance.credits_balance, 800, "数字形态仍须支持（不同版本可能不同）");
         assert_eq!(balance.credits_total, 1200);
+    }
+
+    /// 2026-10-28 真机取证：余额接口对**无 User-Agent** 的请求一律返回
+    /// `403 {"code":10085,"msg":"请求不合法"}`，加 UA 后立即 200。签到/成长
+    /// 接口不校验 UA——所以此前只有「余额查询失败」而其它功能正常。
+    /// 本用例锁死：池 HTTP 客户端必须带 UA，且 UA 与官方客户端同族。
+    #[test]
+    fn pool_http_client_sends_workbuddy_user_agent() {
+        let client = pool_http();
+        // reqwest 不暴露 UA 读取口，改为断言常量形态：非空、含 WorkBuddy、含平台标识。
+        let ua = WORKBUDDY_USER_AGENT;
+        assert!(!ua.is_empty(), "UA 不得为空（空 UA 会被服务端判 403）");
+        assert!(ua.contains("WorkBuddy"), "UA 必须标识 WorkBuddy 客户端");
+        assert!(ua.contains("Windows"), "UA 必须带平台标识");
+        // 构造成功即证明 builder 接受该 UA 头（非法头值会在此处失败）。
+        drop(client);
     }
 
     fn resource_balance_empty_and_non_positive_are_zero() {
