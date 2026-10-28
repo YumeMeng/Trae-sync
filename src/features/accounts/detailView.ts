@@ -177,12 +177,9 @@ function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSna
       // 基础信息（旧 L178-212）：脱敏手机号有值才显示。
       sec("basics", "基础信息", F([["workbuddy-detail-status", "登录状态", WB_SLOT_WORD[slot]], ["workbuddy-detail-current", "当前账号", isCurrentLogin ? "使用中" : "不是当前账号"],
         ...(account.masked_phone ? [["workbuddy-detail-phone", "手机号", account.masked_phone] as const] : []), ["workbuddy-detail-updated", "最近更新", fmtUnixTime(account.last_updated_at_unix_seconds)]])),
-      // 凭据健康度（旧 L216-229）+ 单账号续期入口（P1-5 / 审计 WB-AUDIT-A 附注 c）。
-      // 真实限制（P1-2）：续期命令只作用于**当前登录账号**，故非当前账号给禁用原因，
-      // 而不是给一个点了必然刷错号的按钮；当前账号未读到（health 读取失败）不臆测，照常可用。
-      // 修复（WB-ALIGN）：原实现把说明句放在「动作数组」的展开位——副本发现账号时
-      // 展开项为空，说明句就落进 sec 的第 4 个形参 actions，页面渲染 actions.map 直接崩。
-      // 这里改成显式两个参数：actions 恒为数组，说明句走第 5 个形参 hint。
+      // 凭据健康度（旧 L216-229）+ 单账号续期入口（P1-5；只刷当前登录账号，故非当前号给禁用原因）。
+      // WB-ALIGN 修复：原实现把说明句放在「动作数组」展开位——副本发现账号时展开项为空，
+      // 说明句就落进 sec 第 4 个形参 actions，页面 actions.map 直接崩；现 actions 恒为数组。
       sec("credential", "凭据健康度",
         F([["workbuddy-detail-access-expiry", "访问凭据（access）", wbExpiry(account.access_token_expires_at_unix_seconds, now)], ["workbuddy-detail-refresh-expiry", "续期凭据（refresh）", wbExpiry(account.refresh_token_expires_at_unix_seconds, now)]]),
         // P2-2：续期写的是池记录，发现账号没有池记录 → 不出按钮，说明行改讲事实。

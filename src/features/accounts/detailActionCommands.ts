@@ -14,15 +14,8 @@ import type { TraeAccountsData, WorkBuddyAccountsData } from "./components/useAc
 
 /**
  * 详情动作的命令装配（P4c-6b-2e-1）：按产品给出 useDetailActions 需要的动作登记。
- *
- * 页面只查表、不判断产品；**没有对应命令的动作不登记**（fail-closed，不把单条回执拆成
- * 逐账号结果、不发明旧实现没有的文案）。命令与文案逐字沿用旧实现：
- * TRAE = AccountDetail L117-244 / L142-215；WB = WorkBuddyAccountDetail L131-157。
- * WB 详情当前没有「刷新额度 / 立即签到 / 重新登录 / 重置设备」四个入口（builder 不产出
- * 这些动作 id），故只登记删除一项；删除的二次确认由危险区 DetailDangerAction 承担
- * （ADR-0018 单次确认纪律，不在本表再登记一份确认文案）。
+ * 页面只查表、不判断产品；**没有对应命令的动作不登记**（fail-closed）。命令与文案逐字沿用旧实现。
  */
-
 /** 详情目标（按行 id 从本产品数据面解析）：screenName 供旧确认文案，accountId 供按 uid 的命令。 */
 export interface DetailActionTarget {
   readonly profileId: string;
@@ -173,21 +166,21 @@ const workbuddyTarget = (payload: unknown, rowId: string): DetailActionTarget | 
 /** TRAE 动作（旧 testid 逐字）：额度 / 签到 / 重登 / 重置设备 / 删除 + 行内编辑与开关。 */
 const traeDetailActions = (): PageDetailActions => ({
   targetOf: traeTarget,
-  // U-1 备注名（旧 AccountDetail L97-106）：trim 后空 = 清除，回退服务端名。
+  // U-1 备注名（旧 L97-106）：trim 后空 = 清除，回退服务端名。
   displayName: {
     id: "account-detail-alias",
     run: (target, value) => setAccountDisplayName({ profileId: target.profileId, displayName: value === "" ? null : value }),
     savedCopy: "备注名已保存。", clearedCopy: "备注名已清除，恢复服务端名称。",
   },
-  // G11 手机号补录（旧 AccountCenterTrae L505-525）：空串 = 清除（回退脱敏号）。
+  // G11 手机号补录（旧 L505-525）：空串 = 清除（回退脱敏号）。
   mobile: {
     id: "account-detail-mobile",
     run: (target, value) => setAccountMobile({ profileId: target.profileId, mobile: value === "" ? null : value }),
     savedCopy: "手机号已保存。", clearedCopy: "已清除补录的手机号，恢复显示脱敏号。",
-    // 查重数据面 = 当前总览（旧 L508-520 同一份 overview）；命中后由页面弹确认层再强行写入。
+    // 查重数据面 = 当前总览（旧 L508-520）；命中后页面弹确认层再强行写入。
     conflictOf: (payload, target, value) => mobileOwnerOf((payload as TraeAccountsData).overview, target.profileId, value),
   },
-  // G11 登录后补录引导（旧 L478-487）：重读总览再判定，已补录过的账号重复登录不再打扰。
+  // G11 登录后补录引导（旧 L478-487）：重读总览再判定，已补录过的重复登录不打扰。
   mobileBackfill: {
     resolve: async (profileId) => {
       const entries = await readCheckinOverview();
@@ -196,10 +189,9 @@ const traeDetailActions = (): PageDetailActions => ({
       return { name: effectiveDisplayName(entry), masked: entry.masked_mobile };
     },
     save: (profileId, mobile) => setAccountMobile({ profileId, mobile }),
-    // 登录后补录的查重与详情行内同口径（旧 saveMobileBackfill 两条路径共用一份判定）。
-    conflictOf: async (profileId, mobile) => mobileOwnerOf(await readCheckinOverview(), profileId, mobile),
+      conflictOf: async (profileId, mobile) => mobileOwnerOf(await readCheckinOverview(), profileId, mobile),
   },
-  // 自动签到参与（旧 AccountDetail L435-442）：只影响自动批次，手动签到不受限。
+  // 自动签到参与（旧 L435-442）：只影响自动批次，手动签到不受限。
   autoCheckin: {
     id: "auto-checkin-account-toggle",
     run: (target, enabled) => setAccountAutoCheckin({ profileId: target.profileId, enabled }),

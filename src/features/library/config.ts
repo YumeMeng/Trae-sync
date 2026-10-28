@@ -1,11 +1,8 @@
 /**
- * 库页视图模型 / 能力表 / 文案表（P4e-2）：纯类型与声明式配置，零 UI、零 JSX、零 invoke、零 import。
- * builder（traeLibrary / workbuddyLibrary，P4e-4）产出 LibraryView；页面只读本文件、不判断 productId。能力字段照
- * .scratch/cmdr/P4e-design.md §2 的 18 行 A/B/C（A=缺失、B=表现不同、C=一致）。文案逐字沿用旧页面（54 例 + 45 个 testid），
- * 行号缩写：L=LibrarySessionsPanel、D=MasterLibraryDetail、WB=WorkBuddyLibraryPage、P=PluginWorkbench、V=MasterVerificationPanel。
- * FIX-15a：文案占位符填充改用 utils/format 的 fillTemplate（唯一实现），本文件不再有本地 import。
- */
-// ===== 视图模型（全字段只读） =====
+ * 库页视图模型 / 能力表 / 文案表（P4e-2）：纯类型与声明式配置，零 UI、零 JSX、零 invoke。
+ * builder（traeLibrary / workbuddyLibrary）产出 LibraryView；页面只读本文件、不判断 productId。
+ * 文案逐字沿用旧页面（testid 为契约）；行号缩写见各字段注释。
+ */// ===== 视图模型（全字段只读） =====
 /** 色档：neutral=安静、ok=正常、warn=需处理、danger=失效、accent=当前/强调。 */
 export type LibraryTone = "neutral" | "ok" | "warn" | "danger" | "accent";
 export type LibraryActionKind = "primary" | "ghost" | "danger";
@@ -184,9 +181,7 @@ export const LIBRARY_CAPABILITIES: Record<string, LibraryCapabilities> = {
   },
   workbuddy: {
     supported: true,
-    // WB-ALIGN：WB 此前 projectSearch=false 且 builder 恒 search:null（会话标题搜索整档缺失）。
-    // 数据面 title 一直在 DTO 里，属纯前端派生——本档开启后 builder 给搜索框 + 客户端过滤。
-    projectSearch: true, deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent",
+    projectSearch: true, deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent", // WB-ALIGN：标题搜索补齐
     checkupItems: 5, pluginTab: "absent", pageRegion: "master-library",
   },
 };

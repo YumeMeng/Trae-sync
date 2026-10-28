@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import { applyMasterArchiveChanges, deleteMasterSessions } from "../../../platform/libraryDelete";
-import { deleteWorkBuddySessions, purgeWorkBuddySessions, restoreWorkBuddySessions, saveArchiveDraft } from "../../../platform/library";
+import { saveArchiveDraft } from "../../../platform/library";
+import { runWbRestore } from "../wbRestoreAction";
+import { buildWbPurgeOrder, buildWbSoftDeleteOrder, runWbPurge, runWbSoftDelete } from "../wbWrites";
 import { notify } from "../../../platform/notify";
 import { LIBRARY_TEXTS, fillLibraryText, type DeletePreviewView } from "../config";
 import { masterArchiveCommitFailure, safeUiErrorMessage } from "../../../utils/safeUiError";
@@ -63,7 +65,6 @@ function archiveNoticeOf(receipt: { archived_sessions: number; restored_sessions
   return receipt.relaunch_outcome === "not_requested" ? fillLibraryText(LIBRARY_TEXTS.applyCnDone, counts) : fillLibraryText(LIBRARY_TEXTS.applyDone, counts);
 }
 const restartedOf = (tail: { readonly restarted: boolean }): string => (tail.restarted ? LIBRARY_TEXTS.wbRestarted : "");
-const readyToDelete = (selection: WbDeleteSelection): boolean => selection.userId !== "" && selection.targets.length > 0; // 归属锚 + 非空选
 
 export function useLibraryDeleteActions(input: LibraryDeleteActionsInput): LibraryDeleteActionsResult {
   const latest = useRef(input); latest.current = input; // 入参经 ref 取最新值：动作身份稳定
@@ -119,78 +120,19 @@ export function useLibraryDeleteActions(input: LibraryDeleteActionsInput): Libra
     } finally { mark({ archiving: false }); }
   }, [mark, reload]);
 
-  // ===== WB 软删：独立入口一（可逆；只写 deleted_at，cloud/他人账号行由后端跳过）=====
-  const previewSoftDelete = useCallback((selection: WbDeleteSelection): WbSoftDeleteOrder | null => {
-    if (!readyToDelete(selection)) return null;
-    const count = selection.targets.length;
-    return { kind: "soft", sessionIds: selection.targets.map((item) => item.id), userId: selection.userId,
-      preview: { testId: LIBRARY_TEXTS.wbSoftConfirmTestId, title: LIBRARY_TEXTS.wbSoftConfirmTitle,
-        confirmLabel: LIBRARY_TEXTS.wbSoftConfirm, busyLabel: LIBRARY_TEXTS.wbSoftConfirmBusy, danger: false,
-        lines: [fillLibraryText(LIBRARY_TEXTS.wbSoftConfirmLine1, { count }), LIBRARY_TEXTS.wbSoftConfirmLine2],
-        sessions: selection.targets, sessionCount: count, messageCount: 0, backupRequired: false, backupNote: null } };
-  }, []);
-  const runSoftDelete = useCallback(async (order: WbSoftDeleteOrder | null): Promise<DeleteRunOutcome> => {
-    if (order === null || busyRef.current.softDeleting || busyRef.current.purging) return NO_RUN;
-    mark({ softDeleting: true });
-    try {
-      const receipt = await deleteWorkBuddySessions(order.sessionIds, order.userId);
-      notify.success(fillLibraryText(LIBRARY_TEXTS.wbSoftDeleteReceipt, { count: receipt.deleted_sessions, restarted: restartedOf(receipt.tail) }));
-      if (!(await reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
-      await reloadCheckup();
-      return { ok: true, count: receipt.deleted_sessions };
-    } catch (reason: unknown) {
-      notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.wbFailureSuffix)); // 数据未被改动
-      return NO_RUN;
-    } finally { mark({ softDeleting: false }); }
-  }, [mark, reload, reloadCheckup]);
+  // ===== WB 三条写链（软删 / 彻底删 / 恢复）：工厂在 wbWrites / wbRestoreAction，本 hook 只留接线 =====
+  // 抽出动机：三条链同构（预览单 → 执行 → 回执 → 重读），留在 hook 里撑破 hook 150 行与
+  // 单函数 60 行预算；工厂零 React、忙碌位与重读经 deps 注入，行为逐字不变。
+  const deps = { busyRef, mark, reload, reloadCheckup };
+  const previewSoftDelete = useCallback(buildWbSoftDeleteOrder, []);
+  const previewPurge = useCallback(buildWbPurgeOrder, []);
+  const runSoftDelete = useCallback((order: WbSoftDeleteOrder | null) => runWbSoftDelete(order, deps), [mark, reload, reloadCheckup]);
+  const runPurge = useCallback((order: WbPurgeOrder | null) => runWbPurge(order, deps), [mark, reload, reloadCheckup]);
 
-  // ===== WB 彻底删：独立入口二（必须先预览；备份前置，失败整单拒绝，不许降级成软删）=====
-  const previewPurge = useCallback((selection: WbDeleteSelection): WbPurgeOrder | null => {
-    if (!readyToDelete(selection)) return null;
-    const count = selection.targets.length;
-    return { kind: "purge", sessionIds: selection.targets.map((item) => item.id), userId: selection.userId,
-      preview: { testId: LIBRARY_TEXTS.wbPurgeConfirmTestId, title: LIBRARY_TEXTS.wbPurgeConfirmTitle,
-        confirmLabel: LIBRARY_TEXTS.wbPurgeConfirm, busyLabel: LIBRARY_TEXTS.wbPurgeConfirmBusy, danger: true,
-        lines: [fillLibraryText(LIBRARY_TEXTS.wbPurgeConfirmLine1, { count }), LIBRARY_TEXTS.wbPurgeConfirmLine2, LIBRARY_TEXTS.wbPurgeConfirmLine3],
-        sessions: selection.targets, sessionCount: count, messageCount: 0, backupRequired: true, backupNote: LIBRARY_TEXTS.wbPurgeConfirmLine2 } };
-  }, []);
-  const runPurge = useCallback(async (order: WbPurgeOrder | null): Promise<DeleteRunOutcome> => {
-    if (order === null || busyRef.current.purging || busyRef.current.softDeleting) return NO_RUN;
-    mark({ purging: true });
-    try {
-      const receipt = await purgeWorkBuddySessions(order.sessionIds, order.userId);
-      notify.success(fillLibraryText(LIBRARY_TEXTS.wbPurgeReceipt,
-        { count: receipt.purged_sessions, bodies: receipt.removed_body_files, backup: receipt.backup_path, restarted: restartedOf(receipt.tail) }));
-      if (!(await reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
-      await reloadCheckup();
-      return { ok: true, count: receipt.purged_sessions };
-    } catch (reason: unknown) {
-      notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.wbFailureSuffix)); // 备份前置失败 = 整单拒绝，库原样
-      return NO_RUN;
-    } finally { mark({ purging: false }); }
-  }, [mark, reload, reloadCheckup]);
-
-  /**
-   * 恢复软删（2026-10-28 补齐）：文案「可恢复」此前无实现，本函数补上。
-   * 与软删互斥（同一条库写链），成功后强制重读 + 重跑体检。
-   */
-  const runRestore = useCallback(async (selection: WbDeleteSelection | null): Promise<DeleteRunOutcome> => {
-    if (selection === null || selection.targets.length === 0) return NO_RUN;
-    if (busyRef.current.restoring || busyRef.current.softDeleting || busyRef.current.purging) return NO_RUN;
-    mark({ restoring: true });
-    try {
-      const ids = selection.targets.map((target) => target.id);
-      const receipt = await restoreWorkBuddySessions(ids, selection.userId);
-      notify.success(fillLibraryText(LIBRARY_TEXTS.wbRestoreReceipt,
-        { count: receipt.restored_sessions, skipped: receipt.skipped_ids, restarted: restartedOf(receipt.tail) }));
-      if (!(await reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
-      await reloadCheckup();
-      return { ok: true, count: receipt.restored_sessions };
-    } catch (reason: unknown) {
-      notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.wbFailureSuffix));
-      return NO_RUN;
-    } finally { mark({ restoring: false }); }
-  }, [mark, reload, reloadCheckup]);
+  // 恢复软删（2026-10-28 补齐）：实现抽到 wbRestoreAction，hook 只留接线。
+  const runRestore = useCallback(async (selection: WbDeleteSelection | null): Promise<DeleteRunOutcome> =>
+    runWbRestore(selection, { busyRef, mark, reload, reloadCheckup, restartedOf }),
+  [mark, reload, reloadCheckup]);
 
   return { busy, previewDelete: buildTraeDeletePreview, deleteTraeSessions, applyArchive,
     previewSoftDelete, runSoftDelete, previewPurge, runPurge, runRestore };
