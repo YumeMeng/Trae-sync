@@ -134,10 +134,10 @@ P14-6 将 `login_already_finished` 与 `login_not_started` 作为登录已结束
 
 | 目录 | 文件/行数 | 页面入口 | 结构约定与职责 |
 |---|---|---|---|
-| [src/features/accounts/](../../src/features/accounts/) | 42 / 5,299 | `AccountsPage.tsx`（298 行） | `config.ts` 视图模型 + 能力表 + 文案；`registry.ts` 按 productId 分发的 builder 登记表（未登记产品 fail-closed 到空视图）；`traeAccounts.ts` / `workbuddyAccounts.ts` 两个产品 builder；`detailView.ts` / `detailSnapshot.ts` 详情六区；`pageAdapters.ts` 产品接缝表；`actionCommands` / `detailActionCommands` / `poolActionCommands` 动作封装；`components/` 头部、行、详情、弹层与九个 hook。 |
-| [src/features/checkin/](../../src/features/checkin/) | 15 / 1,604 | `CheckinPage.tsx`（291 行） | 同上骨架：`config.ts` 视图模型 + 文案，`traeCheckin.ts` / `workbuddyCheckin.ts` builder，`CheckinRows.tsx` 行渲染，`components/` 批量条、页头、自动签到结果与 `useCheckinRun` / `useCheckinLiveEvents`。 |
+| [src/features/accounts/](../../src/features/accounts/) | 43 / 5,359 | `AccountsPage.tsx`（300 行） | `config.ts` 视图模型 + 能力表 + 文案；`registry.ts` 按 productId 分发的 builder 登记表（未登记产品 fail-closed 到空视图）；`traeAccounts.ts` / `workbuddyAccounts.ts` 两个产品 builder；`detailView.ts` / `detailSnapshot.ts` 详情六区；`pageAdapters.ts` 产品接缝表；`actionCommands` / `detailActionCommands` / `poolActionCommands` 动作封装；`components/` 头部、行、详情、弹层与九个 hook。 |
+| [src/features/checkin/](../../src/features/checkin/) | 15 / 1,611 | `CheckinPage.tsx`（291 行） | 同上骨架：`config.ts` 视图模型 + 文案，`traeCheckin.ts` / `workbuddyCheckin.ts` builder，`CheckinRows.tsx` 行渲染，`components/` 批量条、页头、自动签到结果与 `useCheckinRun` / `useCheckinLiveEvents`。 |
 | [src/features/environment/](../../src/features/environment/) | 25 / 3,296 | `EnvironmentPage.tsx`（275 行） | `config.ts` / `registry.ts` / `traeEnvironment.ts` / `workbuddyEnvironment.ts`；`components/` 装配（`assembleEnvironment.tsx`）、动作分发（`environmentActionDispatch.ts` + `environmentActionIds.ts`）、卡片、体检、删除/收编/登录/改名弹层及九个 hook。 |
-| [src/features/library/](../../src/features/library/) | 37 / 4,732 | `LibraryPage.tsx`（300 行） | `config.ts` / `registry.ts` / `traeLibrary.ts` / `workbuddyLibrary.ts`；纯逻辑先抽再迁：`sessionTree.ts`（会话树）、`relayLegs.ts`（接力腿）、`infoTab.ts` / `pluginTab.ts`；`components/` 壳、树、查看器、归档条、批量条、删除/归并弹层与十余个 hook。 |
+| [src/features/library/](../../src/features/library/) | 37 / 4,733 | `LibraryPage.tsx`（300 行） | `config.ts` / `registry.ts` / `traeLibrary.ts` / `workbuddyLibrary.ts`；纯逻辑先抽再迁：`sessionTree.ts`（会话树）、`relayLegs.ts`（接力腿）、`infoTab.ts` / `pluginTab.ts`；`components/` 壳、树、查看器、归档条、批量条、删除/归并弹层与十余个 hook。 |
 | [src/features/overview/](../../src/features/overview/) | 4 / 642 | `OverviewPage.tsx`（205 行） | 无 `registry.ts`：`stats.ts` 就是声明式登记表，`traeStats.ts` / `workbuddyStats.ts` 提供各自视图；页面只渲染本文件导出的视图模型。 |
 | [src/features/settings/](../../src/features/settings/) | 14 / 1,752 | `SettingsPage.tsx`（106 行） | `config.ts` / `registry.ts` / `traeSettings.ts` / `workbuddySettings.ts`；`components/` 自动签到段、备份段与弹层、`settingsActionsTrae.ts` / `settingsActionsWb.ts` 动作、`settingsTypes.ts`、三个 hook。 |
 
@@ -162,7 +162,7 @@ P14-6 将 `login_already_finished` 与 `login_not_started` 作为登录已结束
 ### 源码清单（目录级）
 
 <!-- gen:inventory:begin -->
-**统计口径**（P6-2a 重建）：`src/` 只统计 .ts / .tsx / .css，共 206 个文件 / 31,067 行；Rust 只统计 .rs，共 131 个文件 / 126,749 行。行数按可见行计（有尾换行时等价 `wc -l`）。
+**统计口径**（P6-2a 重建）：`src/` 只统计 .ts / .tsx / .css，共 207 个文件 / 31,199 行；Rust 只统计 .rs，共 131 个文件 / 127,063 行。行数按可见行计（有尾换行时等价 `wc -l`）。
 
 **为什么只到目录级**：逐文件列举在 200+ 文件规模下维护成本高且必然过期——上一版清单只覆盖 154/200 个文件，另有 12 行指向重构中已删除的文件。目录级统计 + 生成脚本才是可持续口径：改代码后重跑脚本即可，不需要手工改行号或增删行。需要具体文件时以磁盘为准。
 
@@ -177,25 +177,25 @@ P14-6 将 `login_already_finished` 与 `login_not_started` 作为登录已结束
 | [`src/components/shared/`](../../src/components/shared/) | 4 | 249 | 跨 feature 共享控件（确认框、空态、产品徽章） |
 | [`src/components/shared/account/`](../../src/components/shared/account/) | 1 | 156 | 账号行与列表控件、账号偏好（Work 与 CN 共用骨架） |
 | [`src/components/shared/checkin/`](../../src/components/shared/checkin/) | 4 | 247 | 签到行、流转行、互斥等待倒计时与结果文案 |
-| [`src/features/accounts/`](../../src/features/accounts/) | 14 | 2,373 | 账号 feature：页面、视图模型、产品 builder、详情六区与动作封装 |
+| [`src/features/accounts/`](../../src/features/accounts/) | 15 | 2,433 | 账号 feature：页面、视图模型、产品 builder、详情六区与动作封装 |
 | [`src/features/accounts/components/`](../../src/features/accounts/components/) | 28 | 2,926 | 账号页组件与 hook（行、详情页、弹层、批量进度、登录与刷新流程） |
-| [`src/features/checkin/`](../../src/features/checkin/) | 6 | 1,051 | 签到 feature：页面、视图模型、产品 builder |
+| [`src/features/checkin/`](../../src/features/checkin/) | 6 | 1,058 | 签到 feature：页面、视图模型、产品 builder |
 | [`src/features/checkin/components/`](../../src/features/checkin/components/) | 9 | 553 | 签到页组件与 hook（批量条、页头、自动签到结果、运行与事件） |
 | [`src/features/environment/`](../../src/features/environment/) | 5 | 880 | 环境 feature：页面、视图模型、产品 builder |
 | [`src/features/environment/components/`](../../src/features/environment/components/) | 20 | 2,416 | 环境页装配、动作分发、卡片、体检、删除/收编/登录/改名弹层与 hook |
 | [`src/features/library/`](../../src/features/library/) | 10 | 1,757 | 库 feature：页面、视图模型、产品 builder、会话树/接力腿/信息页/插件页纯逻辑 |
-| [`src/features/library/components/`](../../src/features/library/components/) | 27 | 2,975 | 库页壳、树、查看器、归档与批量条、删除与归并弹层、hook |
+| [`src/features/library/components/`](../../src/features/library/components/) | 27 | 2,976 | 库页壳、树、查看器、归档与批量条、删除与归并弹层、hook |
 | [`src/features/overview/`](../../src/features/overview/) | 4 | 642 | 总览 feature：页面与 stats 登记表（无 registry） |
 | [`src/features/settings/`](../../src/features/settings/) | 5 | 680 | 设置 feature：页面、视图模型、产品 builder |
 | [`src/features/settings/components/`](../../src/features/settings/components/) | 9 | 1,072 | 设置页组件与 hook（自动签到段、备份段与弹层、动作分产品） |
 | [`src/hooks/`](../../src/hooks/) | 2 | 282 | 跨页 hook：归档草稿、Tauri 事件订阅宿主 |
-| [`src/platform/`](../../src/platform/) | 17 | 2,317 | 唯一允许 invoke( 的 IPC 转接层 + 产品注册与能力开关（宪章 4.4） |
+| [`src/platform/`](../../src/platform/) | 17 | 2,326 | 唯一允许 invoke( 的 IPC 转接层 + 产品注册与能力开关（宪章 4.4） |
 | [`src/styles/`](../../src/styles/) | 5 | 1,479 | L0-L3 样式：聚合入口、令牌、壳层基础、共享控件、通知、标题栏 |
-| [`src/styles/pages/`](../../src/styles/pages/) | 7 | 3,688 | L4 各页面样式（按页面拆分） |
-| [`src/types/`](../../src/types/) | 12 | 2,012 | DTO / 事件 / 命令契约；不直接触发业务 |
+| [`src/styles/pages/`](../../src/styles/pages/) | 7 | 3,720 | L4 各页面样式（按页面拆分） |
+| [`src/types/`](../../src/types/) | 12 | 2,035 | DTO / 事件 / 命令契约；不直接触发业务 |
 | [`src/ui/`](../../src/ui/) | 4 | 169 | 与业务无关的通用展示原子（徽章、空态、区块标题、统计块） |
 | [`src/utils/`](../../src/utils/) | 3 | 1,065 | 纯工具：账号展示与标签、账号注册表、UI 错误脱敏 |
-| **合计** | **206** | **31,067** | 脚本生成，与磁盘一致 |
+| **合计** | **207** | **31,199** | 脚本生成，与磁盘一致 |
 
 无残留空目录。
 
@@ -203,13 +203,13 @@ P14-6 将 `login_already_finished` 与 `login_not_started` 作为登录已结束
 
 | 位置 | 文件数 | 行数 | 说明 |
 |---|---|---|---|
-| [`src-tauri/src/`](../../src-tauri/src/) | 23 | 32,461 | Tauri 根：命令注册与编排 |
+| [`src-tauri/src/`](../../src-tauri/src/) | 23 | 32,494 | Tauri 根：命令注册与编排 |
 | [`src-tauri/crates/commands/src/`](../../src-tauri/crates/commands/src/) | 1 | 1,520 | commands：IPC 薄壳 |
 | [`src-tauri/crates/application/src/`](../../src-tauri/crates/application/src/) | 7 | 4,283 | application：用例编排 |
 | [`src-tauri/crates/domain/src/`](../../src-tauri/crates/domain/src/) | 7 | 3,031 | domain：纯领域模型 |
-| [`src-tauri/crates/infrastructure/src/`](../../src-tauri/crates/infrastructure/src/) | 83 | 84,383 | infrastructure：文件 / SQLCipher / HTTP 实现 |
+| [`src-tauri/crates/infrastructure/src/`](../../src-tauri/crates/infrastructure/src/) | 83 | 84,664 | infrastructure：文件 / SQLCipher / HTTP 实现 |
 | [`src-tauri/crates/ports/src/`](../../src-tauri/crates/ports/src/) | 10 | 1,071 | ports：端口 trait |
-| **合计** | **131** | **126,749** | 五个 crate + Tauri 根，不含 tests / examples |
+| **合计** | **131** | **127,063** | 五个 crate + Tauri 根，不含 tests / examples |
 
 责任归属按上方「责任与依赖」表的模块职责判定，不按文件路径判定，因此目录级清单足以支撑归属核对。
 <!-- gen:inventory:end -->
@@ -444,6 +444,7 @@ P14-6 将 `login_already_finished` 与 `login_not_started` 作为登录已结束
 - [tests/accountsPagePoolActions.test.tsx](../../tests/accountsPagePoolActions.test.tsx)
 - [tests/accountsPageWorkbuddySwitch.test.tsx](../../tests/accountsPageWorkbuddySwitch.test.tsx)
 - [tests/accountsRegistry.test.ts](../../tests/accountsRegistry.test.ts)
+- [tests/accountsSkippedRecords.test.tsx](../../tests/accountsSkippedRecords.test.tsx)
 - [tests/accountsSnapshotCache.test.tsx](../../tests/accountsSnapshotCache.test.tsx)
 - [tests/accountsSnapshotWbPartial.test.tsx](../../tests/accountsSnapshotWbPartial.test.tsx)
 - [tests/App.test.tsx](../../tests/App.test.tsx)
