@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeInvoke, mockRoute, mockCoreInvoke, resetRoutes } from "./helpers/fakeInvoke";
+import { workbuddyGrowthView } from "../src/features/checkin/workbuddyGrowth";
 
 /**
  * P2-1 成长中心区块（WB 签到页）：
@@ -142,9 +143,11 @@ describe("签到页成长中心区块（P2-1）", () => {
     // 可领积分合计（区块标题右侧 + 账号行内）。
     expect(screen.getByTestId("growth-total-claimable")).toHaveTextContent("可领 100 积分");
     expect(screen.getByTestId("growth-credits-wb-uid-1")).toHaveTextContent("可领 100 积分");
-    // 概览行：连签 / 能量 / 等级（缺项不显示占位）。
+    // 概览行：成长连续 / 能量 / 等级（缺项不显示占位）。
+    // 2026-10-28 真机：成长域 streak.days 与签到域连签天数不同口径（7 vs 1），
+    // 文案必须写「成长连续」，不能直接叫「连签」误导用户。
     expect(screen.getByTestId("growth-account-wb-uid-1")).toHaveTextContent(
-      "连签 9 天 · 能量 7 · 进阶探索者（Lv.3）",
+      "成长连续 9 天 · 能量 7 · 进阶探索者（Lv.3）",
     );
   });
 
@@ -257,5 +260,19 @@ describe("签到页成长中心区块（P2-1）", () => {
     expect(account.textContent).toContain("重新登录");
     expect(account.textContent).not.toContain("workbuddy_growth_auth_mismatch");
     expect(screen.queryByTestId("growth-total-claimable")).not.toBeInTheDocument();
+  });
+
+  // 2026-10-28 真机取证：成长域 streak.days 与签到域连签天数不同口径。
+  // 真机数据：签到域 streak_days=7、成长域 streak.days=1；文案若写「连签」
+  // 会让用户以为是同一个数，必须写「成长连续」。
+  it("成长连续天数文案不得混用「连签」", () => {
+    const view = workbuddyGrowthView([{
+      profile_id: "wb-uid-1", screen_name: "甲", streak_days: 1, next_tier: "", makeup_cards: 0,
+      energy: 8, level: 1, level_name: "养虾尝试", claimable_credits: 0, degraded: [], error: null,
+      tasks: [],
+    } as never]);
+    const summary = view?.accounts[0]?.summary ?? "";
+    expect(summary).toContain("成长连续 1 天");
+    expect(summary).not.toContain("连签");
   });
 });

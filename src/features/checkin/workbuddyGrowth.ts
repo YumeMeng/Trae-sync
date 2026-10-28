@@ -41,22 +41,27 @@ export interface GrowthView {
   readonly totalClaimable: number;
 }
 
-/** 接单状态 → 状态文案（服务端枚举；未知状态诚实显示「状态未知」）。 */
-const STATUS_LABELS: Record<string, string> = {
-  not_accepted: "去完成",
-  accepted: "进行中",
-  in_progress: "进行中",
-  completed: "可领取",
-  claimed: "已领取",
-};
-
-/** 任务状态文案（锁定优先；未知状态不猜）。 */
+/**
+ * 任务状态文案。
+ *
+ * **2026-10-28 真机取证**：服务端 19 条任务里 18 条 accept_status 都是
+ * `not_accepted`、1 条 `claimed`——`not_accepted` 是**默认态而非"待接单"**，
+ * 直接映射成"去完成"会让 18 个任务全显示同一句。真正的完成度只在 progress：
+ * progress 达标 → 可领取；已 claimed → 已领取；其余按进度显示"进行中/去完成"。
+ */
 export function growthTaskStatusLabel(task: {
   readonly accept_status: string;
   readonly locked: boolean;
+  readonly progress_current?: number;
+  readonly progress_target?: number;
 }): string {
   if (task.locked) return "未解锁";
-  return STATUS_LABELS[task.accept_status] ?? "状态未知";
+  if (task.accept_status === "claimed") return "已领取";
+  const target = task.progress_target ?? 0;
+  const current = task.progress_current ?? 0;
+  if (target > 0 && current >= target) return "可领取";
+  if (target > 0) return `进行中 ${Math.min(current, target)}/${target}`;
+  return "去完成";
 }
 
 /** 奖励文案（积分/能量，均为 0 时给空串）。 */
@@ -70,7 +75,9 @@ function rewardLabel(credit: number, energy: number): string {
 /** 账号概览行：连签 / 能量 / 等级（缺项跳过，不显示「--」占位）。 */
 function summaryOf(account: WorkBuddyGrowthAccountDto): string {
   const parts: string[] = [];
-  if (account.streak_days !== null) parts.push(`连签 ${account.streak_days} 天`);
+  // 成长域的 streak.days 是**成长任务**连续天数，与签到域的连签天数不同口径
+  // （2026-10-28 真机：签到域 7 天 / 成长域 1 天）。文案必须点明，否则误导。
+  if (account.streak_days !== null) parts.push(`成长连续 ${account.streak_days} 天`);
   if (account.energy !== null) parts.push(`能量 ${account.energy}`);
   if (account.level !== null) {
     parts.push(account.level_name ? `${account.level_name}（Lv.${account.level}）` : `Lv.${account.level}`);
