@@ -125,7 +125,7 @@ export interface AccountCapabilities {
   readonly archiveFilter: boolean;
   readonly attentionFilter: boolean; // A G14 需处理过滤：仅 TRAE
   readonly checkinSort: boolean; // A 排序「签到状态」档：仅 TRAE
-  readonly inlineCheckin: boolean; // A 详情内「立即签到」：仅 TRAE
+  readonly inlineCheckin: boolean; // A 详情内「立即签到 / 刷新额度」两动作（TRAE 与 WB 都有；WB 于 WB-ALIGN 补齐）
   readonly devices: boolean; // A 登录设备管理：仅 TRAE（仅契约，生产由 pageAdapters 的面板绑定缺省落地）
   readonly resetDevice: boolean; // A 重置签到设备：仅 TRAE
   readonly toolSelection: boolean; // A 工具账号选择（≠ 官方切号）：仅 TRAE
@@ -150,7 +150,10 @@ export const ACCOUNT_CAPABILITIES: Record<string, AccountCapabilities> = {
     supported: true,
     badgeSlots: 1, creditsColumn: true,
     mobileBackfill: false, archiveTag: true, archiveFilter: true, attentionFilter: false,
-    checkinSort: false, inlineCheckin: false, devices: false, resetDevice: false,
+    // WB-ALIGN：WB 详情此前零签到动作（只留一句「签到动作在签到页」），TRAE 侧有
+    // 「立即签到 / 刷新额度」两个详情内动作。WB 的 batch/overview 命令都支持单账号，
+    // 能力无缺口——本档开启后由 detailView 产出两个动作、detailActionCommands 接线。
+    checkinSort: false, inlineCheckin: true, devices: false, resetDevice: false,
     toolSelection: false, autoCheckinToggle: true,
     credentialRefresh: "pool-renew", detailCredentialRefresh: true,
     loginBrowser: "system-only",

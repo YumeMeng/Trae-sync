@@ -106,7 +106,8 @@ const workbuddyWiring = (payload: unknown): ActionWiring => {
     commands: { refreshCredits: refreshWorkBuddyCredits, refreshCredentials: unsupported, checkHealth: unsupported,
       notifyPrefix: ACCOUNT_TEXTS.notifyPrefixWorkbuddy, // 旧 WB 通知同一前缀
       displayNameOf: (profileId, fallback) => nameOf.get(profileId) ?? fallback },
-    actionIds: {},
+    // WB-ALIGN：额度刷新入口（此前 actionIds 为空 = 命令接好了但没有按钮）。
+    actionIds: { credits: "workbuddy-refresh-credits" },
     targets: (selected) => pick(idsOf(pool), selected),
   };
 };

@@ -5,6 +5,7 @@ import {
 import {
   purgeWorkBuddyAccounts, setWorkBuddyAccountArchived, setWorkBuddyAccountAutoCheckin, setWorkBuddyAccountDisplayName,
 } from "../../platform/workbuddyAdapter";
+import { claimWorkbuddyDetailCheckin, refreshWorkbuddyDetailCredits } from "./wbDetailCommands";
 import type { CheckinBatchSummaryDto, CheckinOverviewEntryDto, CreditsRefreshEntryDto } from "../../types/account_switch";
 import type { WorkBuddyAccountEntryDto } from "../../types/product";
 import { effectiveDisplayName, workbuddyDisplayName } from "../../utils/accountDisplay";
@@ -237,8 +238,12 @@ const traeDetailActions = (): PageDetailActions => ({
   },
 });
 
-/** WB 已登记动作：备注名 / 归档 / 参与开关 / 删除（旧 WorkBuddyAccountDetail 回执与文案逐字）。 */
+/** WB 已登记动作：备注名 / 归档 / 参与开关 / 删除 / 额度 / 签到（旧 WorkBuddyAccountDetail 回执与文案逐字）。 */
 const workbuddyDetailActions = (): PageDetailActions => ({
+  // WB-ALIGN：详情内「刷新额度 / 立即签到」——与 TRAE 侧同名动作、同一套页面回执。
+  refreshCredits: { id: "workbuddy-detail-refresh-credits", run: refreshWorkbuddyDetailCredits },
+  // 单账号走批次通道（platform 已注明单签语义由 claim_batch 单元素承载）。
+  checkin: { id: "workbuddy-detail-checkin", run: claimWorkbuddyDetailCheckin },
   targetOf: workbuddyTarget,
   // P19.2④ 备注名（旧 L80-94）：trim 后空 = 清除，回退捕获昵称；失败带「WorkBuddy：」前缀。
   displayName: {

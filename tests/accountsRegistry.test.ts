@@ -11,7 +11,7 @@ import type { WorkBuddyAccountsSnapshot } from "../src/features/accounts/workbud
 
 const NOW = 1_700_000_000; // 判定时刻由快照注入，纯函数不读时钟
 const TRAE_BUSY = { login: false, credits: false, credentialRefresh: false, health: false, localRefresh: false, switching: false, toolSelection: false } as const;
-const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false } as const;
+const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false, credits: false } as const;
 
 function overviewEntry(overrides: Partial<CheckinOverviewEntryDto> = {}): CheckinOverviewEntryDto {
   return {
@@ -74,6 +74,21 @@ describe("accountsViewFor 产品登记表", () => {
     expect(view.filters?.options.map((option) => option.key)).toEqual(["all", "active", "archived"]);
     expect(view.filters?.options.map((option) => option.label)).toEqual(["全部", "在册", "已归档"]);
     expect(view.filters?.sortOptions.map((option) => option.key)).toEqual(["added", "name"]); // checkinSort=false
+  });
+
+  /**
+   * WB-ALIGN：页头「刷新额度」入口（TRAE 有 account-refresh-credits，WB 此前命令接好但没有按钮）。
+   * 池为空时禁用并给原因——不给点了必然空跑的按钮。
+   */
+  it("workbuddy 页头含刷新额度入口，池空时禁用给原因", () => {
+    const view = accountsViewFor({ productId: "workbuddy", workbuddy: wbSnapshot() });
+    const credits = view.header.actions.find((action) => action.id === "workbuddy-refresh-credits");
+    expect(credits?.label).toBe("刷新额度");
+    expect(credits?.disabled).toBeUndefined();
+    // 池里只有副本发现账号（不算已保存）：入口仍在但禁用。
+    const empty = accountsViewFor({ productId: "workbuddy", workbuddy: wbSnapshot({ pool: [wbAccount({ discovered_from: "copy" })] }) });
+    const blocked = empty.header.actions.find((action) => action.id === "workbuddy-refresh-credits");
+    expect(blocked?.disabled?.reason).toBe("还没有已保存的账号");
   });
 
   // 契约（FIX-15b / 类型层）：判别字段与载荷键必须同名同值——trae_cn 支带 workbuddy 载荷在编译期即被拒。

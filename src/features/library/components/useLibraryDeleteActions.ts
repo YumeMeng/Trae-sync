@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { applyMasterArchiveChanges, deleteMasterSessions } from "../../../platform/libraryDelete";
-import { deleteWorkBuddySessions, purgeWorkBuddySessions, saveArchiveDraft } from "../../../platform/library";
+import { deleteWorkBuddySessions, purgeWorkBuddySessions, restoreWorkBuddySessions, saveArchiveDraft } from "../../../platform/library";
 import { notify } from "../../../platform/notify";
 import { LIBRARY_TEXTS, fillLibraryText, type DeletePreviewView } from "../config";
 import { masterArchiveCommitFailure, safeUiErrorMessage } from "../../../utils/safeUiError";
@@ -18,7 +18,7 @@ import { masterArchiveCommitFailure, safeUiErrorMessage } from "../../../utils/s
 export interface DeleteTargetView { readonly id: string; readonly title: string; readonly messageCount: number }
 export interface LibraryRefreshOutcome { readonly ok: boolean; readonly error?: string } // 读取 hook 的刷新回执（Trae/Wb 均满足）
 export type LibraryForceRefresh = (options?: { readonly force?: boolean }) => Promise<LibraryRefreshOutcome>;
-export interface LibraryDeleteBusy { readonly deleting: boolean; readonly archiving: boolean; readonly softDeleting: boolean; readonly purging: boolean } // 两条删除链各自持位
+export interface LibraryDeleteBusy { readonly deleting: boolean; readonly archiving: boolean; readonly softDeleting: boolean; readonly purging: boolean; readonly restoring: boolean } // 两条删除链各自持位
 export interface DeleteRunOutcome { readonly ok: boolean; readonly count: number } // count 取后端回执，不用视图计数冒充
 export interface WbDeleteSelection { readonly userId: string; readonly targets: readonly DeleteTargetView[] }
 export interface WbSoftDeleteOrder { readonly kind: "soft"; readonly sessionIds: readonly string[]; readonly userId: string; readonly preview: DeletePreviewView } // 只能由 previewSoftDelete 产出
@@ -39,8 +39,13 @@ export interface LibraryDeleteActionsResult {
   readonly runSoftDelete: (order: WbSoftDeleteOrder | null) => Promise<DeleteRunOutcome>;
   readonly previewPurge: (selection: WbDeleteSelection) => WbPurgeOrder | null;
   readonly runPurge: (order: WbPurgeOrder | null) => Promise<DeleteRunOutcome>;
+  /**
+   * 恢复软删会话（2026-10-28 补齐）：`wbSoftDeletedHint` 文案承诺「可恢复」，
+   * 而此前全仓无任何恢复命令。与软删同纪律：先关停客户端再写库。
+   */
+  readonly runRestore: (selection: WbDeleteSelection | null) => Promise<DeleteRunOutcome>;
 }
-const IDLE: LibraryDeleteBusy = { deleting: false, archiving: false, softDeleting: false, purging: false };
+const IDLE: LibraryDeleteBusy = { deleting: false, archiving: false, softDeleting: false, purging: false, restoring: false };
 const NO_RUN: DeleteRunOutcome = { ok: false, count: 0 };
 const NO_ARCHIVE: ArchiveRunOutcome = { ok: false, committed: false, notice: null, recovery: null };
 /** TRAE 真删确认单（L2278-2294 口径）：规模与文案全由视图目标集合算出，空选即无单。 */
@@ -165,6 +170,28 @@ export function useLibraryDeleteActions(input: LibraryDeleteActionsInput): Libra
     } finally { mark({ purging: false }); }
   }, [mark, reload, reloadCheckup]);
 
+  /**
+   * 恢复软删（2026-10-28 补齐）：文案「可恢复」此前无实现，本函数补上。
+   * 与软删互斥（同一条库写链），成功后强制重读 + 重跑体检。
+   */
+  const runRestore = useCallback(async (selection: WbDeleteSelection | null): Promise<DeleteRunOutcome> => {
+    if (selection === null || selection.targets.length === 0) return NO_RUN;
+    if (busyRef.current.restoring || busyRef.current.softDeleting || busyRef.current.purging) return NO_RUN;
+    mark({ restoring: true });
+    try {
+      const ids = selection.targets.map((target) => target.id);
+      const receipt = await restoreWorkBuddySessions(ids, selection.userId);
+      notify.success(fillLibraryText(LIBRARY_TEXTS.wbRestoreReceipt,
+        { count: receipt.restored_sessions, skipped: receipt.skipped_ids, restarted: restartedOf(receipt.tail) }));
+      if (!(await reload())) notify.warning(LIBRARY_TEXTS.refreshFailedAfterAction);
+      await reloadCheckup();
+      return { ok: true, count: receipt.restored_sessions };
+    } catch (reason: unknown) {
+      notify.error(safeUiErrorMessage(reason, LIBRARY_TEXTS.wbFailureSuffix));
+      return NO_RUN;
+    } finally { mark({ restoring: false }); }
+  }, [mark, reload, reloadCheckup]);
+
   return { busy, previewDelete: buildTraeDeletePreview, deleteTraeSessions, applyArchive,
-    previewSoftDelete, runSoftDelete, previewPurge, runPurge };
+    previewSoftDelete, runSoftDelete, previewPurge, runPurge, runRestore };
 }

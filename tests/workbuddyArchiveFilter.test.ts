@@ -19,7 +19,7 @@ import { buildWorkBuddyAccountsView, type WorkBuddyAccountsSnapshot } from "../s
 
 const NOW = 1_700_000_000;
 const DAY = 86_400;
-const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false } as const;
+const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false, credits: false } as const;
 
 function wbAccount(overrides: Partial<WorkBuddyAccountEntryDto> = {}): WorkBuddyAccountEntryDto {
   return {

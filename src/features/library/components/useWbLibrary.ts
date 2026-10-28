@@ -18,7 +18,7 @@ const WB_PRODUCTS: ReadonlySet<string> = new Set(["workbuddy"]); // fail-closed�
 const WB_LOAD_FAILURE = "对话库暂不可读取，请稍后重试。"; // 旧 WB73 兜底句逐字
 const MESSAGES_FAILURE = "消息读取未完成"; // 旧 WB105 前缀逐字，原因由 safeUiError 词表补
 /** 页面自持 5 项：原样带入快照，本 hook 不读取、不派生、不覆盖。 */
-export type WbLibraryPageFields = Pick<WorkBuddyLibrarySnapshot, "uidFilter" | "includeDeleted" | "selectedIds" | "writeBusy" | "mergeBusy">;
+export type WbLibraryPageFields = Pick<WorkBuddyLibrarySnapshot, "uidFilter" | "includeDeleted" | "selectedIds" | "writeBusy" | "mergeBusy" | "searchText">;
 /** 读取面 10 项（now 另注入）：groups / accounts 放宽为 null = 未读到，与「没有」区分。 */
 export type WbLibraryData = Omit<WorkBuddyLibrarySnapshot, "groups" | "accounts"> & {
   readonly groups: readonly WorkBuddyCwdGroupDto[] | null; readonly accounts: readonly WorkBuddyLoginSummaryDto[] | null;

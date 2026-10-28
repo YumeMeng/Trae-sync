@@ -167,7 +167,7 @@ export interface LibraryCapabilities {
   /** 本产品是否已登记能力档（FIX-13 / M-7）：未登记产品恒 false。仅契约，生产未消费
    *  （「暂不支持」占位由 registry 的 EMPTY_LIBRARY_VIEW 落地，不读本开关）。 */
   readonly supported: boolean;
-  readonly projectSearch: boolean; // A §2-2 标题搜索（命中项目自动展开）
+  readonly projectSearch: boolean; // A §2-2 标题搜索（TRAE 命中项目自动展开；WB 逐组过滤、空组隐藏）
   /** B §2-6 删除语义：真删 / 软删 + 彻底删。仅契约，生产未消费（删除两路各由 builder + 确认层落地）。 */
   readonly deleteMode: "hard-with-backup" | "soft-plus-purge" | "none";
   readonly softDeleteSeparate: boolean; // B §2-6 决策 7：软删与彻底删分开确认，不合并成一个确认层
@@ -184,7 +184,9 @@ export const LIBRARY_CAPABILITIES: Record<string, LibraryCapabilities> = {
   },
   workbuddy: {
     supported: true,
-    projectSearch: false, deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent",
+    // WB-ALIGN：WB 此前 projectSearch=false 且 builder 恒 search:null（会话标题搜索整档缺失）。
+    // 数据面 title 一直在 DTO 里，属纯前端派生——本档开启后 builder 给搜索框 + 客户端过滤。
+    projectSearch: true, deleteMode: "soft-plus-purge", softDeleteSeparate: true, archive: "absent",
     checkupItems: 5, pluginTab: "absent", pageRegion: "master-library",
   },
 };
@@ -246,7 +248,7 @@ export const LIBRARY_TEXTS = {
   infoNotLoggedIn: "未登录", infoNoBackup: "还没有备份", infoDash: "—", infoProjectCount: "项目", infoSessionCount: "会话", infoMessageCount: "消息", infoLoadFailure: "库信息暂时不可读取，请稍后重试。",
   // WB 对话库（WB183-418）
   wbRegion: "对话库", wbRefresh: "刷新", wbRefreshHint: "重读会话索引与统计（只读）", wbLoading: "正在读取对话库…", wbErrorTitle: "无法读取对话库", wbReload: "重新读取", wbLoadFailure: "对话库暂不可读取，请稍后重试。",
-  wbStatsTitle: "库内统计", wbStatSessions: "会话", wbStatProjects: "项目（cwd）", wbStatAccounts: "账号", wbStatSoftDeleted: "软删除", wbStatBytes: "正文字节", wbSoftDeletedHint: "软删除会话数（可恢复）",
+  wbStatsTitle: "库内统计", wbStatSessions: "会话", wbStatProjects: "项目（cwd）", wbStatAccounts: "账号", wbStatSoftDeleted: "软删除", wbStatBytes: "正文字节", wbSoftDeletedHint: "软删除会话数（可恢复）", wbRestoreReceipt: "已恢复 {count} 个会话{skipped}{restarted}。", wbRestoreAction: "恢复所选",
   wbBrowserTitle: "会话浏览", wbAccountFilter: "账号过滤", wbAllAccounts: "全部账号", wbAccountFallback: "WorkBuddy 账号", wbIncludeDeleted: "显示软删除会话", wbIncludeDeletedHint: "软删行可在此视图彻底删除",
   wbGroupMeta: "{sessions} 条会话 · 最近活跃 {time}", wbSessionMeta: "最近活跃 {time}", wbCloudTitle: "云端会话（只读展示，工具不碰云端）", wbOpenHint: "查看会话消息", wbCloudSelectHint: "云端会话不可删除", wbSelectHint: "加入选择", wbCloudBadge: "云端", wbCloudBadgeTitle: "云同步会话：工具只读展示，写操作红线不碰", wbSoftDeletedBadge: "已软删除", wbViewing: "查看中",
   wbMessagesTitle: "会话消息（{count} 条{bodyMissing}{skipped}）", wbBodyMissing: "；正文缺失", wbSkippedLines: "；跳过 {lines} 行未解析", wbMessagesLoading: "正在读取正文…", wbNoText: "（无文本内容）", wbNoContent: "暂无内容。", wbEmptyGroups: "库中无会话（或当前过滤无匹配）。", wbSoftDelete: "软删除（{count}）", wbPurge: "彻底删除（{count}）",

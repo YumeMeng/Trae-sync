@@ -27,6 +27,8 @@ export interface WorkBuddyAccountsBusy {
   readonly switching: boolean; // 切号执行中
   readonly preview: boolean; // 切号影响面预览中
   readonly login: boolean; // 等待浏览器授权中（loginAttemptId 非空）
+  /** WB-ALIGN：页头「刷新额度」在跑（TRAE 有该入口，WB 此前只有逐账号余额重查的命令、没有按钮）。 */
+  readonly credits: boolean;
 }
 
 /** 聚合页面需要的所有已取回数据：builder 只消费，不发起任何读取。 */
@@ -146,6 +148,10 @@ function headerFor(snapshot: WorkBuddyAccountsSnapshot, savedCount: number): Acc
       // P2-2：续期按池记录定位，副本发现账号不算「已保存」——只靠发现账号时按钮仍禁用。
       disabled: busy.renewing || busy.loading || savedCount === 0 ? { reason: savedCount === 0 ? "还没有已保存的账号" : "刷新正在进行中" } : undefined },
     { id: "workbuddy-deep-health-button", label: ACCOUNT_TEXTS.healthCheck, kind: "ghost", disabled: busy.health || busy.loading ? { reason: "健康检测正在进行中" } : undefined },
+    // WB-ALIGN：逐账号积分余额重查（TRAE 有「刷新额度」入口，WB 此前命令在、按钮缺）。
+    // 与 TRAE 同文案、同目标解析（选中行优先，否则全池）。
+    { id: "workbuddy-refresh-credits", label: ACCOUNT_TEXTS.refreshCredits, kind: "ghost",
+      disabled: busy.credits || busy.loading || savedCount === 0 ? { reason: savedCount === 0 ? "还没有已保存的账号" : "额度刷新正在进行中" } : undefined },
     { id: "workbuddy-capture-button", label: "保存当前登录账号", kind: "ghost",
       disabled: captureBlocked ? { reason: "WorkBuddy 客户端当前未登录，请先在客户端中登录" } : wait ? { reason: "登录或保存正在进行中" } : undefined },
     { id: "workbuddy-add-account-button", label: busy.login ? ACCOUNT_TEXTS.addAccountBusy : ACCOUNT_TEXTS.addAccount, kind: "primary",

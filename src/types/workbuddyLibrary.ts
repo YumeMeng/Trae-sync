@@ -138,3 +138,14 @@ export interface WorkBuddyMergeCwdDto {
   readonly edge_sync: WorkBuddyEdgeSyncMappingDto;
   readonly tail: WorkBuddyLibraryWriteTailDto;
 }
+
+/** 恢复软删回执（restore_workbuddy_sessions；2026-10-28 补齐）。 */
+export interface WorkBuddyRestoreDto {
+  readonly restored_sessions: number;
+  readonly skipped_ids: number;
+  readonly tail: {
+    readonly restarted: boolean;
+    readonly post_status: string | null;
+    readonly error: string | null;
+  };
+}

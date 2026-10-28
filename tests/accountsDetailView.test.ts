@@ -152,6 +152,37 @@ describe("WorkBuddy 详情", () => {
     ]);
     expect(checkin.fields.map((f) => f.value)).toEqual(["0", "120", "3", "未签到", "参与每日自动签到"]);
   });
+
+  /**
+   * WB-ALIGN（WB 缺但 TRAE 有）：详情内「刷新额度 / 立即签到」两动作。
+   * 此前 WB 详情签到区 actions 恒空数组、只留一句「签到动作在「签到」页」——
+   * 对照 TRAE 的 account-detail-refresh-credits / account-detail-checkin，属纯接线缺口。
+   */
+  it("签到与积分区出现刷新额度与立即签到（对齐 TRAE 详情两动作）", () => {
+    const checkin = pick(buildDetailView({ productId: "workbuddy", row: ROW, snapshot: wbSnapshot() }).sections, "checkin");
+    expect(actionIds(checkin)).toEqual(["workbuddy-detail-refresh-credits", "workbuddy-detail-checkin"]);
+    const run = checkin.actions.find((a) => a.id === "workbuddy-detail-checkin");
+    expect(run?.label).toBe("立即签到");
+    expect(run?.disabled).toBeUndefined();
+  });
+
+  // 今日已签：按钮改成「今日已签到」并给禁用原因——与 TRAE 侧同一套口径（缓存确认，不重复领取）。
+  it("今日已签时立即签到按钮改文案并给禁用原因", () => {
+    const signed = { ...overview, today_checked_in: true };
+    const base = wbSnapshot() as Extract<DetailSnapshot, { productId: "workbuddy" }>;
+    const checkin = pick(buildDetailView({ productId: "workbuddy", row: ROW,
+      snapshot: { productId: "workbuddy", workbuddy: { ...base.workbuddy, overview: signed } } }).sections, "checkin");
+    const run = checkin.actions.find((a) => a.id === "workbuddy-detail-checkin");
+    expect(run?.label).toBe("今日已签到");
+    expect(run?.disabled?.reason).toBe("今日已签到（缓存确认），无需重复领取");
+  });
+
+  // 副本发现账号（未入池、无可用令牌）：两动作都不出——不给点了必然报错的按钮。
+  it("副本发现账号不出刷新额度与立即签到", () => {
+    const view = buildDetailView({ productId: "workbuddy", row: ROW,
+      snapshot: wbSnapshot({ discovered_from: "session-copy" }) });
+    expect(allIds(view.sections).filter((id) => id === "workbuddy-detail-checkin" || id === "workbuddy-detail-refresh-credits")).toEqual([]);
+  });
 });
 
 describe("能力裁剪", () => {

@@ -19,6 +19,7 @@ export interface WorkBuddyLibrarySnapshot {
   readonly groups: readonly WorkBuddyCwdGroupDto[] | null; // get_workbuddy_library_history（null = 未读到）
   readonly accounts: readonly WorkBuddyLoginSummaryDto[]; // list_workbuddy_accounts（账号过滤选项）
   readonly uidFilter: string; // 账号过滤当前值（"" = 全部账号；删除归属校验锚，WB117-123）
+  readonly searchText: string; // 会话标题搜索原文（WB-ALIGN：TRAE 有该档，WB 此前 search 恒 null）
   readonly includeDeleted: boolean; // 显示软删除会话（WB273-287）
   readonly selectedIds: readonly string[]; // 逐会话复选（无项目级联动）
   readonly loading: boolean; readonly writeBusy: boolean; readonly mergeBusy: boolean; // 读取/写/归并忙碌态（只用于算 disabled）
@@ -98,15 +99,31 @@ function sessionRowOf(session: WorkBuddySessionRowDto, selected: boolean, now: D
     badges, selectable: !cloud, selected: selected && !cloud, archived: false, quickArchive: null, // 软删不是归档：WB 无归档（§2-7 A）
   };
 }
-/** 左栏（WB290-391）：cwd 转义目录逐组，组头 cwd 全路径 + 会话平铺；组不可勾选（无项目级联动，§2-3 B）。 */
+/**
+ * 会话标题命中（WB-ALIGN）：与 TRAE 的 sessionTree.matchesSessionTitle 同口径——
+ * 大小写敏感子串包含（旧 TRAE 口径即 title.includes(keyword)），空串即不过滤。
+ * 命中判据用**未截断的原始标题**，不是展示名（展示名对空标题补「未命名会话」）。
+ */
+function sessionMatches(session: WorkBuddySessionRowDto, keyword: string): boolean {
+  return keyword === "" || (session.title ?? "").includes(keyword);
+}
+/**
+ * 左栏（WB290-391）：cwd 转义目录逐组，组头 cwd 全路径 + 会话平铺；组不可勾选（无项目级联动，§2-3 B）。
+ * WB-ALIGN：搜索词非空时逐组只留命中会话，整组无命中即该组不渲染（与 TRAE 搜索时隐藏空项目同口径）。
+ * 组头 meta 仍报**库内真实规模**（group.session_count），不拿命中数冒充——否则搜索会谎报会话总数。
+ */
 function treeOf(snapshot: WorkBuddyLibrarySnapshot): readonly ProjectNodeView[] {
-  const selected = new Set(snapshot.selectedIds), now = snapshot.now;
-  return (snapshot.groups ?? []).map((group) => ({
+  const selected = new Set(snapshot.selectedIds), now = snapshot.now, keyword = snapshot.searchText.trim();
+  const groups = (snapshot.groups ?? []).flatMap((group) => {
+    const sessions = keyword === "" ? group.sessions : group.sessions.filter((session) => sessionMatches(session, keyword));
+    return sessions.length === 0 ? [] : [{ group, sessions }];
+  });
+  return groups.map(({ group, sessions }) => ({
     id: group.escaped_dir, testId: `workbuddy-library-group-${group.escaped_dir}`, kind: "cwd", // WB311
     title: group.cwd, titleAttr: group.cwd, // WB301：组头显示 cwd，title 同值（全路径）
     meta: fillLibraryText(LIBRARY_TEXTS.wbGroupMeta, { sessions: group.session_count, time: timeOf(group.last_active_unix_seconds, now) }), // WB305
     expanded: true, selected: false, selectable: false, actions: [], // 组头无动作
-    sessions: group.sessions.map((session) => sessionRowOf(session, selected.has(session.session_id), now)), children: [],
+    sessions: sessions.map((session) => sessionRowOf(session, selected.has(session.session_id), now)), children: [],
   }));
 }
 /** 批量写行（WB393-418）：软删与彻底删是两个按钮、两次确认（决策 7，确认层不在本层）；未过滤即两按钮禁用 + 说明。 */
@@ -173,6 +190,8 @@ function checkupOf(snapshot: WorkBuddyLibrarySnapshot): WbCheckupView | null {
 export function buildWorkBuddyLibraryView(snapshot: WorkBuddyLibrarySnapshot): WorkBuddyLibraryView {
   const busy = snapshot.loading || snapshot.writeBusy, groups = snapshot.groups;
   const emptyTree = groups !== null && groups.length === 0; // WB290/389：组列表为空才给空态句
+  // WB-ALIGN：搜索无命中 ≠ 库里没有会话——后者会说「库中无会话」，前者必须说「没有匹配」。
+  const searching = snapshot.searchText.trim() !== "" && groups !== null && groups.length > 0 && treeOf(snapshot).length === 0;
   return {
     productId: "workbuddy", libraryId: "workbuddy", // WB 无库实例概念：与 productId 同值，仅作页面唯一键
     header: headerOf(busy), tabs: [], // WB 无 tab 条（插件/库信息 tab 均 absent，§2-12 / §2-13 A）
@@ -182,8 +201,12 @@ export function buildWorkBuddyLibraryView(snapshot: WorkBuddyLibrarySnapshot): W
     empty: null, // 无整页空态：无会话时正文给 treeEmpty 一句（WB389），不叠两块空态
     stats: statsOf(snapshot.stats), filter: filterOf(snapshot),
     includeDeleted: { testId: "workbuddy-library-include-deleted", label: LIBRARY_TEXTS.wbIncludeDeleted, hint: LIBRARY_TEXTS.wbIncludeDeletedHint, checked: snapshot.includeDeleted }, // WB273-287
-    search: null, // §2-2 A：WB 无标题搜索
-    tree: treeOf(snapshot), treeEmpty: emptyTree ? LIBRARY_TEXTS.wbEmptyGroups : "",
+    // WB-ALIGN：标题搜索（此前恒 null = 整档缺失）。testId 与 TRAE 同族但带 WB 前缀，
+    // 便于 e2e 按产品定位；ariaLabel/placeholder 复用同一份文案（同一功能同一说法）。
+    search: { testId: "workbuddy-library-search-input", placeholder: LIBRARY_TEXTS.searchPlaceholder,
+      ariaLabel: LIBRARY_TEXTS.searchAria, value: snapshot.searchText },
+    tree: treeOf(snapshot),
+    treeEmpty: emptyTree ? LIBRARY_TEXTS.wbEmptyGroups : searching ? LIBRARY_TEXTS.emptyNoMatch : "",
     viewer: viewerOf(snapshot), batchBar: batchBarOf(snapshot),
     selectionEntry: null, // WB 逐会话复选常显（§2-3 B）：无「选择模式」开关，动作行常驻
     draftBar: null, archive: null, // §2-7 A：WB 无归档（软删是删除语义，不是归档）

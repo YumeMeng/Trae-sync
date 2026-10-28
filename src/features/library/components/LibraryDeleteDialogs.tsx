@@ -38,7 +38,7 @@ export interface LibraryDeleteDialogsProps {
   readonly onConfirm: (dialog: LibraryDeleteDialogView) => void;
 }
 
-const IDLE_BUSY: LibraryDeleteBusy = { deleting: false, archiving: false, softDeleting: false, purging: false };
+const IDLE_BUSY: LibraryDeleteBusy = { deleting: false, archiving: false, softDeleting: false, purging: false, restoring: false };
 /** 同链忙碌位：TRAE 真删 / WB 软删 / WB 彻底删各取自己那一位（两链互不兜底）。 */
 const busyOf = (dialog: LibraryDeleteDialogView, busy: LibraryDeleteBusy): boolean =>
   dialog.kind === "trae-delete" ? busy.deleting : dialog.kind === "wb-soft" ? busy.softDeleting : busy.purging;

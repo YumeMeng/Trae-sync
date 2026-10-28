@@ -155,7 +155,7 @@ export {
   readMasterBackupChain,
 } from "./environment";
 export {
-  deleteWorkBuddySessions,
+  deleteWorkBuddySessions, restoreWorkBuddySessions,
   fetchWorkBuddyLibraryCheckup,
   fetchWorkBuddyLibraryHistory,
   fetchWorkBuddyLibraryStats,

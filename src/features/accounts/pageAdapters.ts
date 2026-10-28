@@ -136,6 +136,8 @@ const composeWorkBuddy = (payload: unknown, ui: PageUi): AccountsSnapshot => ({
       capturing: ui.poolBusy.capturing, login: ui.poolBusy.login,
       switching: ui.switchBusy, preview: ui.previewBusy,
       refreshing: ui.localRefresh,
+      // WB-ALIGN：页头「刷新额度」忙碌位（与 TRAE 同一来源：批量动作在跑）。
+      credits: ui.creditsBusy,
     },
   },
 });

@@ -135,6 +135,30 @@ function traePoolDetail(caps: AccountCapabilities, snapshot: Extract<TraeDetailS
     ],
   };
 }
+/**
+ * 凭据区说明句（P2-2 + P1-2）：副本发现账号 / 非当前登录账号 / 正常三种，各自一句事实。
+ * 抽成函数是为了守住 workbuddyDetail 的单函数行数预算（ui-guard function-line-budget）。
+ */
+function wbCredentialHint(discovered: boolean, currentLoginKnown: boolean, isCurrentLogin: boolean): string {
+  if (discovered) return "这是客户端历史副本里的登录记录，凭据本身没有保存进账号池，无法在这里续期。";
+  if (currentLoginKnown && !isCurrentLogin) return "WorkBuddy 只支持刷新当前登录的这个账号；该账号当前不是客户端登录账号，请在 WorkBuddy 中登录它之后再来刷新。";
+  return "应用会在切号与凭据充裕判断下自动续期；也可在这里手动刷新当前登录账号的凭据。";
+}
+/**
+ * 签到区两动作（WB-ALIGN）：与 TRAE 的 account-detail-refresh-credits / account-detail-checkin 同形。
+ * 「刷新额度」= 单账号余额重查（get_workbuddy_checkin_overview 支持单 profileId）；
+ * 「立即签到」= 单账号批次（claim_batch 单元素，幂等 already_checked_in 由通道兜底）；
+ * 副本发现账号没有池记录/没有可用令牌 → 两动作都不出（点了必然报错）。
+ */
+function wbCheckinActions(caps: AccountCapabilities, discovered: boolean, overview: WorkBuddyCheckinAccountStatusDto | null): readonly (AccountActionView & DetailActionView)[] {
+  if (discovered) return [];
+  const signed = overview?.today_checked_in === true;
+  return A([
+    ...(caps.creditsColumn ? [["workbuddy-detail-refresh-credits", "刷新额度", "ghost"] as const] : []),
+    ...(caps.inlineCheckin ? [["workbuddy-detail-checkin", signed ? "今日已签到" : "立即签到", "primary",
+      signed ? "今日已签到（缓存确认），无需重复领取" : undefined] as const] : []),
+  ]);
+}
 /** WB 详情（旧 WorkBuddyAccountDetail L166-419）：六区（签到与积分含自动签到参与开关）。 */
 function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSnapshot, row: AccountRowView): DetailViewModel {
   const { account, overview, participating, isCurrentLogin, nowUnixSeconds: now } = snapshot;
@@ -156,15 +180,17 @@ function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSna
       // 凭据健康度（旧 L216-229）+ 单账号续期入口（P1-5 / 审计 WB-AUDIT-A 附注 c）。
       // 真实限制（P1-2）：续期命令只作用于**当前登录账号**，故非当前账号给禁用原因，
       // 而不是给一个点了必然刷错号的按钮；当前账号未读到（health 读取失败）不臆测，照常可用。
-      sec("credential", "凭据健康度", F([["workbuddy-detail-access-expiry", "访问凭据（access）", wbExpiry(account.access_token_expires_at_unix_seconds, now)], ["workbuddy-detail-refresh-expiry", "续期凭据（refresh）", wbExpiry(account.refresh_token_expires_at_unix_seconds, now)]]),
+      // 修复（WB-ALIGN）：原实现把说明句放在「动作数组」的展开位——副本发现账号时
+      // 展开项为空，说明句就落进 sec 的第 4 个形参 actions，页面渲染 actions.map 直接崩。
+      // 这里改成显式两个参数：actions 恒为数组，说明句走第 5 个形参 hint。
+      sec("credential", "凭据健康度",
+        F([["workbuddy-detail-access-expiry", "访问凭据（access）", wbExpiry(account.access_token_expires_at_unix_seconds, now)], ["workbuddy-detail-refresh-expiry", "续期凭据（refresh）", wbExpiry(account.refresh_token_expires_at_unix_seconds, now)]]),
         // P2-2：续期写的是池记录，发现账号没有池记录 → 不出按钮，说明行改讲事实。
-        ...(caps.detailCredentialRefresh && !discovered ? [A([["workbuddy-detail-refresh-credentials", "刷新登录凭据", "primary",
-          currentLoginKnown && !isCurrentLogin ? WB_REFRESH_NOT_CURRENT : undefined]])] : []),
-        discovered
-          ? "这是客户端历史副本里的登录记录，凭据本身没有保存进账号池，无法在这里续期。"
-          : currentLoginKnown && !isCurrentLogin
-            ? "WorkBuddy 只支持刷新当前登录的这个账号；该账号当前不是客户端登录账号，请在 WorkBuddy 中登录它之后再来刷新。"
-            : "应用会在切号与凭据充裕判断下自动续期；也可在这里手动刷新当前登录账号的凭据。"),
+        caps.detailCredentialRefresh && !discovered
+          ? A([["workbuddy-detail-refresh-credentials", "刷新登录凭据", "primary",
+            currentLoginKnown && !isCurrentLogin ? WB_REFRESH_NOT_CURRENT : undefined]])
+          : [],
+        wbCredentialHint(discovered, currentLoginKnown, isCurrentLogin)),
       // 签到与积分（旧 L232-300）：余额主展示 + 累计/连签/今日 + 参与开关。
       sec("checkin", "签到与积分", [
         ...F([
@@ -173,7 +199,9 @@ function workbuddyDetail(caps: AccountCapabilities, snapshot: WorkBuddyDetailSna
         ]),
         // P2-2：参与开关写的是池记录，发现账号没有池记录 → 不出开关，只留可读事实。
         ...(caps.autoCheckinToggle && !discovered ? [wbParticipation(participating)] : []), // 参与开关（不可读取时 builder 给中性说明行）
-      ], [], "签到动作在「签到」页；每日自动签到的总开关与触发时间在「设置」页。"),
+      ],
+      wbCheckinActions(caps, discovered, overview), // WB-ALIGN：详情内刷新额度 / 立即签到
+      "签到也可在「签到」页批量执行；每日自动签到的总开关与触发时间在「设置」页。"),
       // 档案管理（旧 L304-354）：备注名 + 归档（归档只影响列表标注）。
       // P2-2：副本发现账号没有池记录，档案旁表无处落地——整区不出，改为一句指引。
       ...(discovered ? [sec("actions", "怎么把它变成可用账号", [], [],

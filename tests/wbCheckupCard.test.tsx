@@ -17,7 +17,7 @@ const CHECKUP = {
 };
 function snapshot(overrides: Partial<WorkBuddyLibrarySnapshot> = {}): WorkBuddyLibrarySnapshot {
   return {
-    stats: null, groups: [], accounts: [], uidFilter: "", includeDeleted: false, selectedIds: [],
+    stats: null, groups: [], accounts: [], uidFilter: "", includeDeleted: false, selectedIds: [], searchText: "",
     loading: false, writeBusy: false, mergeBusy: false, loadError: null,
     checkup: CHECKUP, checking: false, openSessionId: null, messages: null, messagesLoading: false,
     now: NOW, ...overrides,

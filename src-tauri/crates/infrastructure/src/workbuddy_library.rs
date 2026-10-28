@@ -553,6 +553,122 @@ pub fn soft_delete_sessions(
     })
 }
 
+// ===== 软删恢复（soft_delete_sessions 的逆操作；矩阵 #60 承诺的"可恢复"） =====
+
+/// 软删恢复回执。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreOutcome {
+    /// 实际恢复（deleted_at 置 NULL）的行数。
+    pub restored_sessions: usize,
+    /// 未命中（不属于该账号 / cloud / 未软删 / 已不存在）而跳过的 ID 数。
+    pub skipped_ids: usize,
+}
+
+/// 恢复软删除会话（**破坏性写前纪律：组合根必须先让客户端完全退出**）。
+///
+/// 2026-10-28 补齐：此前 `wbSoftDeletedHint` 文案写「软删除会话数（可恢复）」，
+/// 而全仓**没有任何恢复命令**——文案承诺了不存在的功能。本函数是那条承诺的
+/// 实现：把 `deleted_at` 置回 NULL。
+///
+/// 事务纪律与软删同款：归属重校验（ID 必须属于该账号且 transport='local'
+/// 且**当前处于软删态**）→ 单事务 UPDATE → 提交后读回校验。
+/// 红线：cloud 行任何情况下不碰。
+pub fn restore_sessions(
+    data_root: &Path,
+    session_ids: &[String],
+    user_id: &str,
+) -> Result<RestoreOutcome, WorkBuddyLibraryError> {
+    if session_ids.is_empty() {
+        return Ok(RestoreOutcome {
+            restored_sessions: 0,
+            skipped_ids: 0,
+        });
+    }
+    let db = db_path(data_root);
+    validate_schema(&db).map_err(|_| WorkBuddyLibraryError::SchemaInvalid)?;
+    let conn = open_readwrite(&db)?;
+    let (_authorized_ids, restored_sessions) = run_archive_transaction(
+        &conn,
+        || WorkBuddyLibraryError::WriteFailed,
+        |tx| -> Result<(Vec<String>, usize), WorkBuddyLibraryError> {
+            // 归属重校验：只保留本账号 local 且**已软删**的行。
+            let owner_param = session_ids.len() + 1;
+            let transport_param = session_ids.len() + 2;
+            let sql = format!(
+                "SELECT id FROM sessions WHERE id IN ({}) \
+                 AND user_id = ?{owner_param} AND transport = ?{transport_param} \
+                 AND deleted_at IS NOT NULL",
+                numbered_placeholders(session_ids.len(), 1)
+            );
+            let mut params: Vec<rusqlite::types::Value> = session_ids
+                .iter()
+                .cloned()
+                .map(rusqlite::types::Value::Text)
+                .collect();
+            params.push(rusqlite::types::Value::Text(user_id.to_string()));
+            params.push(rusqlite::types::Value::Text("local".to_string()));
+            let mut stmt = tx
+                .prepare(&sql)
+                .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
+            let authorized: Vec<String> = stmt
+                .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                    row.get::<_, String>(0)
+                })
+                .map_err(|_| WorkBuddyLibraryError::WriteFailed)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
+            if authorized.is_empty() {
+                return Ok((Vec::new(), 0));
+            }
+            let in_clause = numbered_placeholders(authorized.len(), 1);
+            let update_params: Vec<rusqlite::types::Value> = authorized
+                .iter()
+                .cloned()
+                .map(rusqlite::types::Value::Text)
+                .collect();
+            let affected = tx
+                .execute(
+                    &format!("UPDATE sessions SET deleted_at = NULL WHERE id IN ({in_clause})"),
+                    rusqlite::params_from_iter(update_params),
+                )
+                .map_err(|_| WorkBuddyLibraryError::WriteFailed)?;
+            Ok((authorized, affected))
+        },
+        || WorkBuddyLibraryError::CommittedNeedsAttention,
+        |conn, (ids, _affected)| {
+            // 提交后读回校验：**本次恢复的这批 ID** 必须都已不在软删态。
+            if ids.is_empty() {
+                return Ok(());
+            }
+            let in_clause = numbered_placeholders(ids.len(), 1);
+            let params: Vec<rusqlite::types::Value> = ids
+                .iter()
+                .cloned()
+                .map(rusqlite::types::Value::Text)
+                .collect();
+            let remaining: i64 = conn
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM sessions WHERE id IN ({in_clause}) \
+                         AND deleted_at IS NOT NULL"
+                    ),
+                    rusqlite::params_from_iter(params),
+                    |row| row.get(0),
+                )
+                .map_err(|_| WorkBuddyLibraryError::CommittedNeedsAttention)?;
+            if remaining == 0 {
+                Ok(())
+            } else {
+                Err(WorkBuddyLibraryError::CommittedNeedsAttention)
+            }
+        },
+    )?;
+    Ok(RestoreOutcome {
+        restored_sessions,
+        skipped_ids: session_ids.len() - restored_sessions,
+    })
+}
+
 // ===== 彻底删除（决策 7 单独确认入口；备份前置由组合根完成） =====
 
 /// 彻底删除回执（行删除 + 正文文件删除两个面向的真实规模）。

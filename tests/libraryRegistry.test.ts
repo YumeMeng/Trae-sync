@@ -2,7 +2,8 @@
 // FIX-15b：`payloadOf` 双强转删除后分发按判别字段穷举收窄——跨支载荷（判别字段与载荷键不匹配）在类型层即被拒。
 import { describe, expect, it } from "vitest";
 import { EMPTY_LIBRARY_VIEW, libraryViewFor, type LibrarySnapshot } from "../src/features/library/registry";
-import { LIBRARY_KNOWN_COPY_MISMATCHES, LIBRARY_TEXTS } from "../src/features/library/config";
+import { LIBRARY_KNOWN_COPY_MISMATCHES, LIBRARY_TEXTS, libraryCapabilitiesFor } from "../src/features/library/config";
+import type { WorkBuddyCwdGroupDto } from "../src/types/workbuddyLibrary";
 import type { TraeLibrarySnapshot } from "../src/features/library/traeLibrary";
 import type { WorkBuddyLibrarySnapshot } from "../src/features/library/workbuddyLibrary";
 
@@ -26,11 +27,53 @@ function traeSnapshot(overrides: Partial<TraeLibrarySnapshot> = {}): TraeLibrary
 /** WB 库快照最小可读形态：groups 未读到即无树（WB 无归档/无插件 tab）。 */
 function wbSnapshot(overrides: Partial<WorkBuddyLibrarySnapshot> = {}): WorkBuddyLibrarySnapshot {
   return {
-    stats: null, groups: null, accounts: [], uidFilter: "", includeDeleted: false, selectedIds: [],
+    stats: null, groups: null, accounts: [], uidFilter: "", includeDeleted: false, selectedIds: [], searchText: "",
     loading: false, writeBusy: false, mergeBusy: false, loadError: null, checkup: null, checking: false,
     openSessionId: null, messages: null, messagesLoading: false, now: NOW, ...overrides,
   };
 }
+
+/** WB 库分组最小形态：一组两条会话（标题可搜）。 */
+function wbGroups(): readonly WorkBuddyCwdGroupDto[] {
+  const row = (id: string, title: string) => ({ session_id: id, title, transport: "local", deleted: false, last_active_unix_seconds: 1_700_000_000 });
+  return [{ cwd: "/repo/one", escaped_dir: "d--repo-one", session_count: 2, last_active_unix_seconds: 1_700_000_000,
+    sessions: [row("s1", "登录流程排查"), row("s2", "归档策略讨论")] }];
+}
+
+/**
+ * WB-ALIGN（WB 缺但 TRAE 有）：会话标题搜索。
+ * 此前 WB 能力表 projectSearch=false 且 builder 恒 `search: null`（整档缺失）；
+ * 对照 TRAE 的 library-search-input（sessionTree 标题子串过滤 + 空态「没有匹配的会话」）。
+ */
+describe("WB 库页标题搜索（WB-ALIGN）", () => {
+  it("projectSearch 开启后 builder 给搜索框（testId 带 WB 前缀，文案与 TRAE 同源）", () => {
+    expect(libraryCapabilitiesFor("workbuddy").projectSearch).toBe(true);
+    const view = libraryViewFor({ productId: "workbuddy", workbuddy: wbSnapshot({ groups: wbGroups() }) });
+    expect(view.search).toEqual({ testId: "workbuddy-library-search-input",
+      placeholder: LIBRARY_TEXTS.searchPlaceholder, ariaLabel: LIBRARY_TEXTS.searchAria, value: "" });
+  });
+
+  it("搜索词非空时逐组只留命中会话，空组整组隐藏", () => {
+    const view = libraryViewFor({ productId: "workbuddy", workbuddy: wbSnapshot({ groups: wbGroups(), searchText: "登录" }) });
+    expect(view.tree).toHaveLength(1);
+    expect(view.tree[0].sessions.map((row) => row.id)).toEqual(["s1"]);
+    // 组头 meta 仍报库内真实规模（2 条），不拿命中数（1 条）冒充总数。
+    expect(view.tree[0].meta).toContain("2 条会话");
+  });
+
+  it("全库无命中：空态说「没有匹配的会话」，不冒充「库中无会话」", () => {
+    const view = libraryViewFor({ productId: "workbuddy", workbuddy: wbSnapshot({ groups: wbGroups(), searchText: "不存在的标题" }) });
+    expect(view.tree).toEqual([]);
+    expect(view.treeEmpty).toBe(LIBRARY_TEXTS.emptyNoMatch);
+    expect(view.treeEmpty).not.toBe(LIBRARY_TEXTS.wbEmptyGroups);
+  });
+
+  it("搜索词清空即恢复全量（trim 后空串不过滤）", () => {
+    const view = libraryViewFor({ productId: "workbuddy", workbuddy: wbSnapshot({ groups: wbGroups(), searchText: "   " }) });
+    expect(view.tree[0].sessions.map((row) => row.id)).toEqual(["s1", "s2"]);
+    expect(view.treeEmpty).toBe("");
+  });
+});
 
 describe("libraryViewFor 产品登记表", () => {
   // 契约：两支各能构造并分发到自己的 builder——载荷直接读同名键，不经字符串查表。

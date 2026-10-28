@@ -28,7 +28,7 @@ use traesync_infrastructure::workbuddy_transfer::{
 };
 use traesync_infrastructure::workbuddy_library::{
     list_sessions, merge_cwd_projects, purge_sessions, read_library_checkup, read_library_stats,
-    read_session_messages, soft_delete_sessions,
+    read_session_messages, restore_sessions, soft_delete_sessions,
 };
 
 use crate::workbuddy_commands::{ensure_login_real_mode_workbuddy, workbuddy_login_root};
@@ -47,6 +47,14 @@ pub struct WorkBuddyLibraryWriteTail {
 #[derive(Debug, Serialize)]
 pub struct WorkBuddySoftDeleteDto {
     pub deleted_sessions: usize,
+    pub skipped_ids: usize,
+    pub tail: WorkBuddyLibraryWriteTail,
+}
+
+/// 恢复软删回执（restore_workbuddy_sessions）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkBuddyRestoreDto {
+    pub restored_sessions: usize,
     pub skipped_ids: usize,
     pub tail: WorkBuddyLibraryWriteTail,
 }
@@ -258,6 +266,33 @@ pub(crate) async fn delete_workbuddy_sessions(
         })?;
         Ok(WorkBuddySoftDeleteDto {
             deleted_sessions: outcome.deleted_sessions,
+            skipped_ids: outcome.skipped_ids,
+            tail,
+        })
+    })
+    .await
+}
+
+/// 恢复软删除会话（2026-10-28 补齐：文案承诺「可恢复」但此前无实现）。
+///
+/// 纪律与软删同款：先让客户端完全退出再写库（run_with_client_stopped），
+/// 归属重校验（本账号 + local + 当前处于软删态），提交后读回校验。
+#[tauri::command]
+pub(crate) async fn restore_workbuddy_sessions(
+    session_ids: Vec<String>,
+    user_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<WorkBuddyRestoreDto, String> {
+    ensure_login_real_mode_workbuddy(&state)?;
+    run_blocking("workbuddy_library_restore_join_failed", move || {
+        let data_root =
+            default_data_root().ok_or("workbuddy_data_root_unavailable".to_string())?;
+        let (outcome, tail) = run_with_client_stopped(|| {
+            restore_sessions(&data_root, &session_ids, &user_id)
+                .map_err(|error| error.code().to_string())
+        })?;
+        Ok(WorkBuddyRestoreDto {
+            restored_sessions: outcome.restored_sessions,
             skipped_ids: outcome.skipped_ids,
             tail,
         })

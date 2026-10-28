@@ -1325,6 +1325,7 @@ pub fn run() {
             workbuddy_library_commands::get_workbuddy_session_messages,
             workbuddy_library_commands::get_workbuddy_library_checkup,
             workbuddy_library_commands::delete_workbuddy_sessions,
+            workbuddy_library_commands::restore_workbuddy_sessions,
             workbuddy_library_commands::purge_workbuddy_sessions,
             workbuddy_library_commands::merge_workbuddy_cwd_projects,
             // P19-B8 备份链管理面（fe 设置页管理面 UI 数据源）+ 探针数据面

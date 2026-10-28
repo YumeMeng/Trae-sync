@@ -21,6 +21,7 @@ import type {
   WorkBuddyLibraryCheckupDto,
   WorkBuddyLibraryStatsDto,
   WorkBuddySessionMessagesDto,
+  WorkBuddyRestoreDto,
   WorkBuddySoftDeleteDto,
   WorkBuddyPurgeDto,
   WorkBuddyMergeCwdDto,
@@ -322,6 +323,20 @@ export function deleteWorkBuddySessions(
   userId: string,
 ): Promise<WorkBuddySoftDeleteDto> {
   return invoke<WorkBuddySoftDeleteDto>("delete_workbuddy_sessions", {
+    sessionIds: [...sessionIds],
+    userId,
+  });
+}
+
+/**
+ * 恢复软删除会话（2026-10-28 补齐）：`wbSoftDeletedHint` 文案承诺「可恢复」，
+ * 而此前全仓无任何恢复命令。与软删同纪律：先关停客户端再写库，归属重校验。
+ */
+export function restoreWorkBuddySessions(
+  sessionIds: readonly string[],
+  userId: string,
+): Promise<WorkBuddyRestoreDto> {
+  return invoke<WorkBuddyRestoreDto>("restore_workbuddy_sessions", {
     sessionIds: [...sessionIds],
     userId,
   });
