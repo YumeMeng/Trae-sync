@@ -301,14 +301,20 @@ export function fetchWorkBuddyLibraryHistory(
   });
 }
 
-/** 会话消息读取（矩阵 #66；jsonl 正文解析，正文缺失落 body_missing）。 */
+/**
+ * 会话消息读取（矩阵 #66；jsonl 正文解析，正文缺失落 body_missing）。
+ * offset = 已加载的最近条数（缺省/0 = 最新一页），回执的 message_offset 下次原样回传；
+ * has_more 决定「加载更早」出口是否出现（WB-GAP-1）。
+ */
 export function fetchWorkBuddySessionMessages(
   sessionId: string,
   userId: string | null,
+  offset?: number,
 ): Promise<WorkBuddySessionMessagesDto> {
   return invoke<WorkBuddySessionMessagesDto>("get_workbuddy_session_messages", {
     sessionId,
     userId,
+    ...(offset === undefined ? {} : { offset }),
   });
 }
 

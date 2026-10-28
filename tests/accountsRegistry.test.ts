@@ -11,7 +11,7 @@ import type { WorkBuddyAccountsSnapshot } from "../src/features/accounts/workbud
 
 const NOW = 1_700_000_000; // 判定时刻由快照注入，纯函数不读时钟
 const TRAE_BUSY = { login: false, credits: false, credentialRefresh: false, health: false, localRefresh: false, switching: false, toolSelection: false } as const;
-const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false, credits: false } as const;
+const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false, credits: false, transfer: false } as const;
 
 function overviewEntry(overrides: Partial<CheckinOverviewEntryDto> = {}): CheckinOverviewEntryDto {
   return {
@@ -73,7 +73,8 @@ describe("accountsViewFor 产品登记表", () => {
     // FIX-10：三档归档筛选（全部 / 在册 / 已归档），不再是无过滤行；无 TRAE 的「需处理」档。
     expect(view.filters?.options.map((option) => option.key)).toEqual(["all", "active", "archived"]);
     expect(view.filters?.options.map((option) => option.label)).toEqual(["全部", "在册", "已归档"]);
-    expect(view.filters?.sortOptions.map((option) => option.key)).toEqual(["added", "name"]); // checkinSort=false
+    // WB-ALIGN / WB-GAP-1：签到状态排序档已补齐（能力表 checkinSort=true），与 TRAE 同三档。
+    expect(view.filters?.sortOptions.map((option) => option.key)).toEqual(["added", "name", "checkin"]);
   });
 
   /**

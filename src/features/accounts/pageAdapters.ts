@@ -1,5 +1,5 @@
 import { beginCheckinLogin, cancelCheckinLogin, completeCheckinLogin, refreshCheckinCredentials, switchTraeCnAccount } from "../../platform/accounts";
-import { previewWorkBuddySwitch, switchWorkBuddyAccount } from "../../platform/workbuddyAdapter";
+import { planWorkBuddySessionTransfer, previewWorkBuddySwitch, switchWorkBuddyAccount, transferWorkBuddySessions } from "../../platform/workbuddyAdapter";
 import { workbuddyPoolActions } from "./poolActionCommands";
 import type { PagePoolActions } from "./components/usePoolHeaderActions";
 import type { AccountSnapshot } from "../../platform/accountAdapter";
@@ -12,6 +12,7 @@ import type { AccountBatchProgressMap } from "./components/useAccountBatchProgre
 import type { CredentialRefreshTarget } from "./components/useCredentialRefresh";
 import type { PageLogin } from "./components/useAccountLoginFlow";
 import type { PageRowSwitch, RowSwitchTarget } from "./components/useRowActions";
+import type { WbTransferRetrySeam } from "./wbTransferRetry";
 import { traePoolFields, traeRowFace, traeRowTestIds, type TraeAccountsSnapshot } from "./traeAccounts";
 import { workbuddyRowTestIds } from "./workbuddyAccounts";
 import { detailCredentialFor, type DetailCredentialCommands } from "./detailCredentialCommands";
@@ -58,6 +59,8 @@ export interface PageUi {
   readonly toolBusy: boolean;
   /** WB 切号影响面预览进行中（两段式的第一段）。 */
   readonly previewBusy: boolean;
+  /** WB「重试会话过户」在跑（WB-GAP-1：预览与执行都算）。 */
+  readonly transferBusy: boolean;
   /** 适配器面（仅测试注入路径）：undefined = 生产路径，池面恒缺席。 */
   readonly adapterPool?: AccountSnapshot;
 }
@@ -99,6 +102,13 @@ export interface PageAdapter {
   readonly rowSwitch?: PageRowSwitch;
   /** 池级页头动作接线（P4c-9b-1 / K-04）：缺省即本产品页头无池级动作（只透出，不猜命令）。 */
   readonly poolActions?: PagePoolActions;
+  /**
+   * 「重试会话过户」入口（WB-GAP-1）：dry_run 预览 → 单次确认 → 执行。
+   * 缺省即本产品无该入口（fail-closed）。为什么是页头而不是行内菜单：
+   * 过户方向由后端按登录日志判定（上一个登录账号 → 当前登录账号），
+   * 与用户选中哪一行无关——挂在行上会暗示成「只过户这个账号」的错语义。
+   */
+  readonly transferRetry?: WbTransferRetrySeam;
   readonly compose: (payload: unknown, ui: PageUi) => AccountsSnapshot;
   /** 行锚点与「使用中」不可见锚点：视觉表达仍归 builder 的 accent 徽章，此处只承载旧 testid。 */
   readonly testIds: (row: AccountRowView, snapshot: AccountsSnapshot) => { readonly row: string; readonly selected: string };
@@ -129,7 +139,7 @@ const composeWorkBuddy = (payload: unknown, ui: PageUi): AccountsSnapshot => ({
     ...(payload as WorkBuddyAccountsData),
     // FIX-10：归档筛选档（全部 / 在册 / 已归档）；「需处理」是 TRAE 专有档，落回全部。
     filter: ui.filter === "active" || ui.filter === "archived" ? ui.filter : "all",
-    sort: ui.sort === "checkin" ? "added" : ui.sort, nowUnixSeconds: ui.now,
+    sort: ui.sort, nowUnixSeconds: ui.now, // WB-ALIGN：checkin 档已在 builder 落地，不再降级
     busy: {
       // 池级四动作（P4c-9b-1 / K-04）：忙碌位来自 poolActions 接缝；捕获确认层打开不算忙（旧 L496 同口径）。
       loading: false, renewing: ui.poolBusy.renewing, health: ui.poolBusy.health,
@@ -138,6 +148,8 @@ const composeWorkBuddy = (payload: unknown, ui: PageUi): AccountsSnapshot => ({
       refreshing: ui.localRefresh,
       // WB-ALIGN：页头「刷新额度」忙碌位（与 TRAE 同一来源：批量动作在跑）。
       credits: ui.creditsBusy,
+      // WB-GAP-1：页头「重试会话过户」忙碌位（预览与执行都算）。
+      transfer: ui.transferBusy,
     },
   },
 });
@@ -243,6 +255,13 @@ export const PAGE_ADAPTERS: Record<string, PageAdapter> = {
     // 详情页单账号凭据刷新（P1-5）：复用同一条续期命令，但按「只刷当前登录账号」的
     // 真实语义走单条回执路径（非当前账号在 builder 里给禁用原因，不给假按钮）。
     detailCredential: detailCredentialFor("workbuddy"),
+    // 切号内已自动过户；失败后这条入口让用户手动补一次（命令在、adapter 在，此前缺按钮）。
+    transferRetry: {
+      actionId: "workbuddy-transfer-retry",
+      preview: planWorkBuddySessionTransfer,
+      run: transferWorkBuddySessions,
+      prefix: ACCOUNT_TEXTS.notifyPrefixWorkbuddy,
+    },
     compose: composeWorkBuddy,
     testIds: wbTestIds,
   },

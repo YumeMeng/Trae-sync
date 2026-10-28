@@ -29,6 +29,8 @@ export interface WorkBuddyAccountsBusy {
   readonly login: boolean; // 等待浏览器授权中（loginAttemptId 非空）
   /** WB-ALIGN：页头「刷新额度」在跑（TRAE 有该入口，WB 此前只有逐账号余额重查的命令、没有按钮）。 */
   readonly credits: boolean;
+  /** WB-GAP-1：页头「重试会话过户」在跑（预览与执行都算）。 */
+  readonly transfer: boolean;
 }
 
 /** 聚合页面需要的所有已取回数据：builder 只消费，不发起任何读取。 */
@@ -42,7 +44,7 @@ export interface WorkBuddyAccountsSnapshot {
   readonly participation?: readonly WorkBuddyCheckinParticipationDto[] | null;
   /** FIX-10 归档筛选档（全部 / 在册 / 已归档）：后端全量返回 archived 标记，过滤只在前端。 */
   readonly filter: WorkBuddyFilter;
-  readonly sort: "added" | "name"; // U-2 排序档（WB 无签到档；偏好持久化在页面）
+  readonly sort: "added" | "name" | "checkin"; // U-2 排序档（WB-ALIGN：补齐签到档；偏好持久化在页面）
   readonly busy: WorkBuddyAccountsBusy;
   readonly nowUnixSeconds: number; // 纯函数不读时钟：凭据判定时刻由调用方注入
 }
@@ -152,6 +154,10 @@ function headerFor(snapshot: WorkBuddyAccountsSnapshot, savedCount: number): Acc
     // 与 TRAE 同文案、同目标解析（选中行优先，否则全池）。
     { id: "workbuddy-refresh-credits", label: ACCOUNT_TEXTS.refreshCredits, kind: "ghost",
       disabled: busy.credits || busy.loading || savedCount === 0 ? { reason: savedCount === 0 ? "还没有已保存的账号" : "额度刷新正在进行中" } : undefined },
+    // WB-GAP-1：切号内自动过户失败后的人工补救入口（dry_run 预览 → 确认 → 执行）。
+    // 不挂在行上：过户方向由后端按登录日志判定，与选中行无关。
+    { id: "workbuddy-transfer-retry", label: "重试会话过户", kind: "ghost",
+      disabled: busy.transfer ? { reason: "过户正在进行中" } : undefined },
     { id: "workbuddy-capture-button", label: "保存当前登录账号", kind: "ghost",
       disabled: captureBlocked ? { reason: "WorkBuddy 客户端当前未登录，请先在客户端中登录" } : wait ? { reason: "登录或保存正在进行中" } : undefined },
     { id: "workbuddy-add-account-button", label: busy.login ? ACCOUNT_TEXTS.addAccountBusy : ACCOUNT_TEXTS.addAccount, kind: "primary",
@@ -217,11 +223,28 @@ function skippedRecordsFor(snapshot: WorkBuddyAccountsSnapshot): AccountsSkipped
   };
 }
 
+/** 展示名本地化比较（旧 L347-350 同口径）。 */
+const byWbName = (a: WorkBuddyAccountEntryDto, b: WorkBuddyAccountEntryDto): number =>
+  workbuddyDisplayName(a).localeCompare(workbuddyDisplayName(b), "zh-Hans-CN");
+
+/** 今日签到态（WB-ALIGN）：未读到/读取失败一律按「未签」参与排序，不猜成已签。 */
+const wbCheckedIn = (snapshot: WorkBuddyAccountsSnapshot, account: WorkBuddyAccountEntryDto): boolean =>
+  overviewOf(snapshot, account.profile_id)?.today_checked_in === true;
+
+/**
+ * 排序（WB-ALIGN 补齐 checkin 档）：added=池原序（注册表顺序）；name=展示名本地化比较（旧 L347-350）；
+ * checkin=未签在前、同档按名称（与 TRAE 的签到档同一口径，便于两产品互看）。
+ */
+function sortPool(snapshot: WorkBuddyAccountsSnapshot): readonly WorkBuddyAccountEntryDto[] {
+  if (snapshot.sort === "name") return [...snapshot.pool].sort(byWbName);
+  if (snapshot.sort !== "checkin") return snapshot.pool;
+  return [...snapshot.pool].sort((a, b) =>
+    (Number(wbCheckedIn(snapshot, a)) - Number(wbCheckedIn(snapshot, b))) || byWbName(a, b));
+}
+
 export function buildWorkBuddyAccountsView(snapshot: WorkBuddyAccountsSnapshot): AccountsView {
-  // 排序：added=池原序（注册表顺序）；name=展示名本地化比较（旧 L347-350）。
-  const sorted = snapshot.sort === "name"
-    ? [...snapshot.pool].sort((a, b) => workbuddyDisplayName(a).localeCompare(workbuddyDisplayName(b), "zh-Hans-CN"))
-    : snapshot.pool;
+  // 排序：added=池原序；name=展示名；checkin=未签在前（WB-ALIGN 补齐）。
+  const sorted = sortPool(snapshot);
   // FIX-10：归档隐藏只在前端（后端全量返回 archived 标记）——先按档过滤再算行与计数。
   const visible = workbuddyFilteredPool(sorted, snapshot.filter);
   return {

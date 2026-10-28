@@ -214,8 +214,9 @@ describe("账号页页面级集成（P4c-8b：渲染 + 交互）", () => {
     expect(screen.getByTestId("workbuddy-pool-current-wb1")).toBeInTheDocument();
   });
 
-  // WB 过滤档（FIX-10）：三档「全部 / 在册 / 已归档」；无 TRAE 的「需处理」档；排序档只剩「添加顺序 / 名称」。
-  it("WB 池面：归档筛选三档在册，排序档仅添加顺序与名称", async () => {
+  // WB 过滤档（FIX-10）：三档「全部 / 在册 / 已归档」；无 TRAE 的「需处理」档。
+  // WB-GAP-1：排序档补齐「签到状态」（能力表 checkinSort=true，数据面 overview.today_checked_in 已具备）。
+  it("WB 池面：归档筛选三档在册，排序档含签到状态", async () => {
     installWorkbuddyRoutes();
     render(<AccountsPage active={true} productId="workbuddy" />);
     await screen.findByTestId("workbuddy-pool-card-wb1");
@@ -225,7 +226,7 @@ describe("账号页页面级集成（P4c-8b：渲染 + 交互）", () => {
     expect(screen.getByTestId("account-filter-archived")).toBeInTheDocument();
     expect(screen.queryByTestId("account-filter-attention")).not.toBeInTheDocument();
     const sort = screen.getByTestId("account-sort") as HTMLSelectElement;
-    expect(Array.from(sort.options).map((option) => option.value)).toEqual(["added", "name"]);
+    expect(Array.from(sort.options).map((option) => option.value)).toEqual(["added", "name", "checkin"]);
   });
 
   // 归档筛选档（FIX-10）：归档账号默认在「全部」里；「在册」档隐藏它，「已归档」档只剩它。

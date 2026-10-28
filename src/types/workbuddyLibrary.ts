@@ -50,14 +50,18 @@ export interface WorkBuddySessionMessageDto {
   readonly text: string | null;
 }
 
-/** 会话消息读取回执（矩阵 #66）。 */
+/** 会话消息读取回执（矩阵 #66；WB-GAP-1 起带分页）。 */
 export interface WorkBuddySessionMessagesDto {
   readonly session_id: string;
   readonly messages: readonly WorkBuddySessionMessageDto[];
-  /** 无法解析而跳过的正文行数（排障可见）。 */
+  /** 无法解析而跳过的正文行数（排障可见；整文件口径，不随分页变化）。 */
   readonly skipped_lines: number;
   /** 正文文件缺失（索引有、正文无——体检视角的孤儿索引）。 */
   readonly body_missing: boolean;
+  /** 本页之前是否还有更早消息（「加载更早」出口）。 */
+  readonly has_more: boolean;
+  /** 已加载的最近条数：下次分页把它原样当 offset 回传（后端生成，前端不自行累加）。 */
+  readonly message_offset: number;
 }
 
 /** WB 库体检报告（五项；矩阵 #62）。 */

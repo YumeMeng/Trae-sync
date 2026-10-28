@@ -19,7 +19,7 @@ function snapshot(overrides: Partial<WorkBuddyLibrarySnapshot> = {}): WorkBuddyL
   return {
     stats: null, groups: [], accounts: [], uidFilter: "", includeDeleted: false, selectedIds: [], searchText: "",
     loading: false, writeBusy: false, mergeBusy: false, loadError: null,
-    checkup: CHECKUP, checking: false, openSessionId: null, messages: null, messagesLoading: false,
+    checkup: CHECKUP, checking: false, openSessionId: null, messages: null, messagesLoading: false, loadingOlder: false,
     now: NOW, ...overrides,
   };
 }

@@ -315,6 +315,20 @@ mod tests {
     };
 
     fn snapshot_with(status: WorkBuddyTaskAcceptStatus, locked: bool) -> WorkBuddyGrowthSnapshot {
+        // 按钮文案只在**真正完成**时给「已完成」（真机口径：未完成任务的按钮是
+        // 「去完成/查看详情/领取更多/缺省」）。必须在 move 之前取值。
+        let done_button = if status == WorkBuddyTaskAcceptStatus::Completed {
+            "已完成".to_string()
+        } else {
+            String::new()
+        };
+        // 真机口径：progress 只在**已完成**任务上有值（其余 18 条均为 null）。
+        // 未完成却给 1/1 会让 is_claimable 误判（本单测抓到的坑）。
+        let (progress_current, progress_target) = if status == WorkBuddyTaskAcceptStatus::Completed {
+            (1, 1)
+        } else {
+            (0, 0)
+        };
         WorkBuddyGrowthSnapshot {
             tasks: vec![WorkBuddyGrowthTask {
                 task_code: "first_buddy".to_string(),
@@ -323,9 +337,10 @@ mod tests {
                 reward_credit: 100,
                 reward_energy: 2,
                 accept_status: status,
-                progress_current: 1,
-                progress_target: 1,
+                progress_current,
+                progress_target,
                 locked,
+                claimed_button_text: done_button,
             }],
             ..Default::default()
         }

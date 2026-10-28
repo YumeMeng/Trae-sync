@@ -316,11 +316,19 @@ pub struct SessionMessage {
 pub struct SessionMessages {
     pub session_id: String,
     pub messages: Vec<SessionMessage>,
-    /// 无法按 JSON 解析而被跳过的行数（容错口径，正文只读）。
+    /// 无法按 JSON 解析而被跳过的行数（容错口径，正文只读；整文件口径，不随分页变化）。
     pub skipped_lines: u64,
     /// 正文文件缺失标记（true = messages 为空且文件不存在）。
     pub body_missing: bool,
+    /// 本页之前是否还有更早消息（前端据此出「加载更早」）。
+    pub has_more: bool,
+    /// 已加载的最近条数（本页末尾距文件末尾的条数；下次分页 offset 直接用它）。
+    pub message_offset: u64,
 }
+
+/// 单页消息条数上限（与 TRAE 主库 MAX_MESSAGES_PER_SESSION 同口径：
+/// 正常会话一页取全，超长会话才分页，不改变既有「一次读全」的阅读行为）。
+pub const MAX_MESSAGES_PER_PAGE: usize = 2000;
 
 /// 读取会话消息正文（只读）。
 ///
@@ -330,6 +338,21 @@ pub fn read_session_messages(
     data_root: &Path,
     session_id: &str,
     expected_uid: Option<&str>,
+) -> Result<SessionMessages, WorkBuddyLibraryError> {
+    read_session_messages_page(data_root, session_id, expected_uid, 0, MAX_MESSAGES_PER_PAGE)
+}
+
+/// 读取会话消息**一页**（只读）：`offset` = 已加载的最近条数（0 = 取最新一页），
+/// `limit` = 本页上限。回执带 `has_more` 与 `message_offset`。
+///
+/// 为什么从文件末尾往前取：jsonl 是追加写的，阅读方向是「最新在前、向上翻更早」，
+/// 与 TRAE 主库 read_master_session_messages_page 同一分页语义（前端前置拼接）。
+pub fn read_session_messages_page(
+    data_root: &Path,
+    session_id: &str,
+    expected_uid: Option<&str>,
+    offset: usize,
+    limit: usize,
 ) -> Result<SessionMessages, WorkBuddyLibraryError> {
     let db = db_path(data_root);
     let conn = open_read_only(&db)?;
@@ -363,9 +386,15 @@ pub fn read_session_messages(
             messages: Vec::new(),
             skipped_lines: 0,
             body_missing: true,
+            has_more: false,
+            message_offset: 0,
         });
     };
-    Ok(parse_session_messages(session_id, &content))
+    Ok(paginate_messages(
+        parse_session_messages(session_id, &content),
+        offset,
+        limit,
+    ))
 }
 
 /// jsonl 内容解析（逐行 JSON；抽取 kind/role/timestamp/text 阅读面字段）。
@@ -405,6 +434,32 @@ fn parse_session_messages(session_id: &str, content: &str) -> SessionMessages {
         messages,
         skipped_lines: skipped,
         body_missing: false,
+        has_more: false, // 整文件口径：分页信息由 paginate_messages 覆盖
+        message_offset: 0,
+    }
+}
+
+/// 整文件解析结果 → 一页（从末尾往前数 `offset` 条，再取 `limit` 条）。
+///
+/// `message_offset` 回填「已加载最近 N 条」= 本页末尾到文件末尾的条数，
+/// 前端下次分页直接把它当 `offset` 传回，不需要自己累加（避免两处口径漂移）。
+fn paginate_messages(all: SessionMessages, offset: usize, limit: usize) -> SessionMessages {
+    let total = all.messages.len();
+    let end = total.saturating_sub(offset);
+    let start = end.saturating_sub(limit.max(1));
+    let messages: Vec<SessionMessage> = all
+        .messages
+        .into_iter()
+        .skip(start)
+        .take(end - start)
+        .collect();
+    SessionMessages {
+        session_id: all.session_id,
+        messages,
+        skipped_lines: all.skipped_lines,
+        body_missing: all.body_missing,
+        has_more: start > 0,
+        message_offset: (total - start) as u64,
     }
 }
 
@@ -1462,6 +1517,49 @@ mod tests {
             Some("第一段\n第二段"),
             "content 数组 text 块拼接"
         );
+    }
+
+    /// WB-GAP-1：分页取更早消息（offset = 已加载的最近条数；has_more / message_offset 由后端给）。
+    #[test]
+    fn session_messages_page_from_tail_with_has_more() {
+        let temp = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(&fixture_db(temp.path())).unwrap();
+            insert_session(&conn, "s1", UID_A, "D:/w", "local", None, 100);
+        }
+        // 六条可解析行（i0..i5，时间正序写入）。
+        let body: String = (0..6)
+            .map(|i| format!("{{\"type\":\"message\",\"role\":\"user\",\"text\":\"{i}\"}}\n"))
+            .collect();
+        write_body(temp.path(), "D:/w", "s1", &body);
+
+        // 一页取全：没有更早、offset = 总条数（默认 MAX_MESSAGES_PER_PAGE 口径）。
+        let all = read_session_messages(temp.path(), "s1", Some(UID_A)).unwrap();
+        assert_eq!(all.messages.len(), 6);
+        assert!(!all.has_more, "一页取全时没有更早消息");
+        assert_eq!(all.message_offset, 6);
+
+        // 第一页 4 条：末尾那 4 条（i2..i5），还有更早。
+        let first = read_session_messages_page(temp.path(), "s1", Some(UID_A), 0, 4).unwrap();
+        assert_eq!(first.messages.len(), 4);
+        assert_eq!(first.messages[0].index, 2, "从末尾往前取：先给最新的 4 条");
+        assert_eq!(first.messages[3].index, 5);
+        assert!(first.has_more, "前面还有 2 条更早消息");
+        assert_eq!(first.message_offset, 4, "已加载最近 4 条（= 下次分页 offset）");
+
+        // 第二页：把第一页的 message_offset 当 offset 回传，取到剩余更早的 2 条。
+        let older = read_session_messages_page(temp.path(), "s1", Some(UID_A), first.message_offset as usize, 4)
+            .unwrap();
+        assert_eq!(older.messages.len(), 2);
+        assert_eq!(older.messages[0].index, 0);
+        assert_eq!(older.messages[1].index, 1);
+        assert!(!older.has_more, "取到文件开头后没有更早消息");
+        assert_eq!(older.message_offset, 6, "offset 收敛到总条数");
+
+        // offset 超出总条数：空页、不报错、不越界（前端晚到的旧请求防御）。
+        let past = read_session_messages_page(temp.path(), "s1", Some(UID_A), 99, 4).unwrap();
+        assert!(past.messages.is_empty());
+        assert!(!past.has_more);
     }
 
     #[test]

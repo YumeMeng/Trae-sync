@@ -3,14 +3,18 @@ import type { CheckinCapabilityDto, CheckinOverviewEntryDto } from "../types/acc
 import type { EnvironmentStateDto } from "../types/environment";
 import type { MasterLibraryStatsDto } from "../types/masterLibrary";
 import type {
+  WorkBuddyAccountEntryDto,
   WorkBuddyCheckinAccountStatusDto,
   WorkBuddyCheckinParticipationDto,
+  WorkBuddySessionHealthDto,
 } from "../types/product";
 import type { WorkBuddyLibraryStatsDto } from "../types/workbuddyLibrary";
 import {
   fetchWorkBuddyCheckinOverview,
   fetchWorkBuddyLibraryStats,
+  listWorkBuddyAccounts,
   listWorkBuddyCheckinAccounts,
+  loadWorkBuddySessionHealth,
 } from "./workbuddyAdapter";
 
 /**
@@ -31,11 +35,15 @@ export interface TraeOverviewSnapshot {
   readonly masterStats: MasterLibraryStatsDto | null;
 }
 
-/** WorkBuddy 总览快照：参与集 + 逐账号签到状态 + 对话库聚合统计。 */
+/** WorkBuddy 总览快照：参与集 + 逐账号签到状态 + 对话库聚合统计 + 当前登录证据两路（WB-GAP-1）。 */
 export interface WorkBuddyOverviewSnapshot {
   readonly participation: readonly WorkBuddyCheckinParticipationDto[] | null;
   readonly checkinRows: readonly WorkBuddyCheckinAccountStatusDto[] | null;
   readonly libraryStats: WorkBuddyLibraryStatsDto | null;
+  /** 本机客户端登录会话健康（文件面只读；null = 未读到）。证据行据此判「当前登录」。 */
+  readonly sessionHealth: WorkBuddySessionHealthDto | null;
+  /** 账号池清单（只用于把 health.uid 翻成用户能读的账号名；null = 未读到）。 */
+  readonly pool: readonly WorkBuddyAccountEntryDto[] | null;
 }
 
 /**
@@ -62,12 +70,16 @@ async function readTraeOverview(): Promise<OverviewSnapshot> {
   return { kind: "trae", trae: { checkinReal, checkinRows, environment, masterStats } };
 }
 
-/** 读取 WorkBuddy 总览数据（三路并行；单路失败只降级该区块）。 */
+/** 读取 WorkBuddy 总览数据（五路并行；单路失败只降级该区块）。 */
 async function readWorkBuddyOverview(): Promise<OverviewSnapshot> {
-  const [participation, checkinRows, libraryStats] = await Promise.allSettled([
+  const [participation, checkinRows, libraryStats, sessionHealth, pool] = await Promise.allSettled([
     listWorkBuddyCheckinAccounts(),
     fetchWorkBuddyCheckinOverview(null),
     fetchWorkBuddyLibraryStats(),
+    // WB-GAP-1：证据行（当前登录 + 最近活跃）需要会话健康；失败只降级证据行，不影响指标。
+    loadWorkBuddySessionHealth(),
+    // 池清单只用于把 uid 翻成账号名（读不到就给中性标签，不臆造）。
+    listWorkBuddyAccounts(),
   ]);
   return {
     kind: "workbuddy",
@@ -75,6 +87,8 @@ async function readWorkBuddyOverview(): Promise<OverviewSnapshot> {
       participation: participation.status === "fulfilled" ? participation.value : null,
       checkinRows: checkinRows.status === "fulfilled" ? checkinRows.value : null,
       libraryStats: libraryStats.status === "fulfilled" ? libraryStats.value : null,
+      sessionHealth: sessionHealth.status === "fulfilled" ? sessionHealth.value : null,
+      pool: pool.status === "fulfilled" ? pool.value.accounts : null,
     },
   };
 }

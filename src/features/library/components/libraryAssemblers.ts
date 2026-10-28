@@ -136,7 +136,8 @@ export const ASSEMBLERS: Record<string, (input: AssembleInput) => Assembled> = {
       },
       openSession: (sessionId) => { void wb.openSession(sessionId); },
       closeSession: wb.closeSession,
-      loadOlder: () => undefined,
+      // WB-GAP-1：滚到顶取更早一页（新页由 wbMessageSession 前置拼接，失败保留当前窗口）。
+      loadOlder: () => void wb.loadOlder(),
       refresh: () => wb.refresh(),
       targets: (sessionIds) => groups.flatMap((item) => item.sessions)
         .filter((item) => item.transport !== "cloud" && sessionIds.includes(item.session_id))

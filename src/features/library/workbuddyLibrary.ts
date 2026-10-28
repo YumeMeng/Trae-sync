@@ -27,6 +27,8 @@ export interface WorkBuddyLibrarySnapshot {
   readonly checkup: WorkBuddyLibraryCheckupDto | null; readonly checking: boolean; // 体检报告 / 体检中
   readonly openSessionId: string | null; // 行内展开的会话（null = 无展开）
   readonly messages: WorkBuddySessionMessagesDto | null; readonly messagesLoading: boolean; // jsonl 正文读取态
+  /** 「加载更早」在跑（WB-GAP-1；分页出口的忙碌位）。 */
+  readonly loadingOlder: boolean;
   readonly now: Date; // 纯函数不读时钟
 }
 /** 消息行扩展：旧 WB371 的标签是 `role ?? kind`（config 的 MessageView.role 只有三值，装不下 kind），只读扩展携带，不改 config。 */
@@ -142,7 +144,10 @@ function batchBarOf(snapshot: WorkBuddyLibrarySnapshot): LibraryView["batchBar"]
     ],
   };
 }
-/** 右栏行内时间线（WB356-381）：jsonl 只读；无接力腿、无分页、无写控件；skipped_lines / body_missing 如实进标题。 */
+/**
+ * 右栏行内时间线（WB356-381）：jsonl 只读；无接力腿、无写控件；skipped_lines / body_missing 如实进标题。
+ * WB-GAP-1：补「加载更早」分页——has_more / message_offset 全部来自后端回执（前端不自行累加）。
+ */
 function viewerOf(snapshot: WorkBuddyLibrarySnapshot): WbViewerPaneView | null {
   if (snapshot.openSessionId === null) return null;
   const messages = snapshot.messages, loading = snapshot.messagesLoading;
@@ -155,7 +160,11 @@ function viewerOf(snapshot: WorkBuddyLibrarySnapshot): WbViewerPaneView | null {
   return {
     ariaLabel: "", tabsAriaLabel: "", activeTab: "messages", // 旧行内块无 aria-label、无消息/接力 tab（不发明）
     status: loading ? "loading" : messages === null || rows.length === 0 ? "empty" : "ready", // WB360-378：读取中 / 暂无内容 / 列表
-    messages: rows, legs: [], hasMoreBefore: false, messageOffset: 0, loadingOlder: false, // 无接力腿、无更早分页
+    messages: rows, legs: [], // 无接力腿（WB 无跨账号接力台账）
+    // 分页：has_more 缺失（旧后端形态）按「没有更早」处理，不凭条数猜；
+    // messageOffset = 后端给「已加载最近 N 条」，也是下次分页的 offset。
+    hasMoreBefore: messages?.has_more === true, messageOffset: messages?.message_offset ?? 0,
+    loadingOlder: snapshot.loadingOlder,
     emptyText: LIBRARY_TEXTS.wbNoContent,
     title: fillLibraryText(LIBRARY_TEXTS.wbMessagesTitle, { count: rows.length,
       bodyMissing: missing ? LIBRARY_TEXTS.wbBodyMissing : "", skipped: skipped > 0 ? fillLibraryText(LIBRARY_TEXTS.wbSkippedLines, { lines: skipped }) : "" }), // WB363-366

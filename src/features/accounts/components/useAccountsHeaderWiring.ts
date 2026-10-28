@@ -41,6 +41,8 @@ export interface AccountsHeaderWiringInput {
   readonly requestCredential: () => void;
   readonly batch: { readonly handle: (actionId: string) => boolean; readonly busy: AccountActionBusy; readonly actionIds: ActionWiring["actionIds"] };
   readonly pool: { readonly handle: (actionId: string) => boolean; readonly busyActionIds: readonly string[] };
+  /** 过户重试入口（WB-GAP-1）：缺省 = 本产品无该入口（动作原样透出）。 */
+  readonly transferRetryHandle?: (actionId: string) => boolean;
   readonly loginHandle: (actionId: string) => boolean;
   readonly onHeaderAction?: (actionId: string) => void;
 }
@@ -74,6 +76,7 @@ export function useAccountsHeaderWiring(input: AccountsHeaderWiringInput): Accou
     if (actionId === current.credentialActionId) { current.requestCredential(); return; }
     if (current.batch.handle(actionId)) return;
     if (current.pool.handle(actionId)) return;
+    if (current.transferRetryHandle?.(actionId) === true) return;
     current.loginHandle(actionId);
     // 透出契约不丢：动作 id 仍回给外部观察者（空态主行动与页头按钮同一 id）。
     current.onHeaderAction?.(actionId);

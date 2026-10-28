@@ -29,7 +29,7 @@ function wbSnapshot(overrides: Partial<WorkBuddyLibrarySnapshot> = {}): WorkBudd
   return {
     stats: null, groups: null, accounts: [], uidFilter: "", includeDeleted: false, selectedIds: [], searchText: "",
     loading: false, writeBusy: false, mergeBusy: false, loadError: null, checkup: null, checking: false,
-    openSessionId: null, messages: null, messagesLoading: false, now: NOW, ...overrides,
+    openSessionId: null, messages: null, messagesLoading: false, loadingOlder: false, now: NOW, ...overrides,
   };
 }
 

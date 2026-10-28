@@ -24,6 +24,7 @@ import { useRowActions } from "./components/useRowActions";
 import { useDetailActions } from "./components/useDetailActions";
 import { useDetailFieldEdits } from "./components/useDetailFieldEdits";
 import { useMobileDuplicateConfirm } from "./components/useMobileDuplicateConfirm";
+import { useWbTransferRetry } from "./wbTransferRetry";
 import { AccountsDialogs } from "./components/AccountsDialogs";
 import { SkippedRecordsNotice } from "./SkippedRecordsNotice";
 import { actionWiringFor } from "./actionCommands";
@@ -73,12 +74,10 @@ export function AccountsPage(props: AccountsPageProps) {
   const [filter, setFilter] = useState<PageFilter>("all");
   const [sort, setSort] = useState<PageSort>("added");
   const [pending, setPending] = useState<string | null>(null); // 非空即本地刷新在跑（页头转圈 + 禁用）
-  // 详情选择（P4c-7c-1）：非空即渲染详情视图；返回列表 = 清空（旧骨架 selectedProfileId 同法）。
-  const [selectedRowId, setSelectedRowId] = useState("");
+  const [selectedRowId, setSelectedRowId] = useState(""); // 详情选择：非空即渲染详情（返回列表 = 清空）
   const refreshLocalActionId = adapter?.refreshLocalActionId ?? "", localRefreshBusy = pending !== null;
   // 数据面保留位：刷新失败时继续渲染上次读到的数据（首次加载失败才落错误卡）。
   const { shown } = useRetainedAccountsData(data, adapter?.payloadKey ?? "", `${productId}|${active}`, error, localRefreshBusy);
-
   // 纯本地刷新：只重读本机缓存（零网络命令）；失败由保留位的通知路径处理，不清数据。
   const handleRefreshLocal = useCallback(() => {
     if (localRefreshBusy) return;
@@ -108,34 +107,33 @@ export function AccountsPage(props: AccountsPageProps) {
 
   // 产品接缝只取一次：详情动作 / 字段编辑 / 登录补录共用同一份登记表（未登记产品即 undefined）。
   const seam = detailActionsFor(productId) ?? undefined;
-  // G11 查重确认层（P4c-6b-2e-3）：列表补录与详情行内共用同一份弹层与判定（旧 L798-812 两视图同渲染）。
+  // G11 查重确认层：列表补录与详情行内共用同一份弹层与判定（旧 L798-812 两视图同渲染）。
   const duplicateConfirm = useMobileDuplicateConfirm();
-  // 添加账号 / 登录（P4c-6b-2c）+ G11 补录引导：接缝登记才挂弹层（缺号才弹，WB 未登记即永不出现）。
+  // 添加账号 / 登录 + G11 补录引导：接缝登记才挂弹层（缺号才弹，WB 未登记即永不出现）。
   const login = useAccountLoginFlow({ wiring: adapter?.login ?? null, onSettled: refreshLocal, backfill: seam?.mobileBackfill, duplicateConfirm });
 
-  // 行内切号（P4c-6b-2d）：接缝登记哪种形态就跑哪种；行目标按合成数据面解析（含适配器池面）。
+  // 重试会话过户（WB-GAP-1）：dry_run 预览 → 单次确认 → 执行；未登记产品即全部透出。
+  const transferRetry = useWbTransferRetry({ seam: adapter?.transferRetry, onSettled: refreshLocal });
+  // 行内切号：接缝登记哪种形态就跑哪种；行目标按合成数据面解析（含适配器池面）。
   const rowActions = useRowActions({ wiring: adapter?.rowSwitch, onSettled: refreshLocal, onRowAction,
     readPayload: () => (composed === null || adapter === undefined ? null : (composed as unknown as Record<string, unknown>)[adapter.payloadKey]) });
 
-  // 快照合成：数据面 + 页面自持字段（时钟/过滤/排序/忙碌位/适配器面）
-  const now = Math.floor(Date.now() / 1000);
+  const now = Math.floor(Date.now() / 1000); // 快照合成：数据面 + 页面自持字段（时钟/过滤/排序/忙碌位）
   const ui: PageUi = {
     filter, sort, now, localRefresh: localRefreshBusy, progress, adapterPool,
     credentialBusy: credentialConfirmBusy, creditsBusy: batch.busy.credits, healthBusy: batch.busy.health,
     loginBusy: login.busy, switchBusy: rowActions.busy.switching, toolBusy: rowActions.busy.toolSelection,
-    previewBusy: rowActions.busy.preview, poolBusy: pool.busy,
+    previewBusy: rowActions.busy.preview, poolBusy: pool.busy, transferBusy: transferRetry.busy.length > 0,
   };
   const composed: AccountsSnapshot | null = payload === null || adapter === undefined ? null : adapter.compose(payload, ui);
 
-  // 详情数据面（P4c-7c-1）：选择非空才装配；目标不在本产品数据面内即 null（回列表）。
-  const detailSnapshot = composed === null || selectedRowId === "" ? null // 数据面按行 id 取，找不到就回列表
+  // 详情数据面：选择非空才装配；目标不在本产品数据面内即 null（回列表）。
+  const detailSnapshot = composed === null || selectedRowId === "" ? null
     : detailSnapshotFor({ productId, payload, rowId: selectedRowId, nowUnixSeconds: now, adapterPool });
-
-  // 详情目标行（P1-5）：选择非空且数据面能查到才有目标；渲染分支与凭据接缝共用这一份。
+  // 详情目标行：选择非空且数据面能查到才有目标；渲染分支与凭据接缝共用这一份。
   const detailRow: AccountRowView | undefined = composed === null || selectedRowId === ""
     ? undefined : accountsViewFor(composed).rows.find((item) => item.id === selectedRowId);
-  // 详情单账号刷新凭据（P4c-7c-1 / P1-5）：动作 id、目标解析、命令与弹层文案全来自接缝
-  // （TRAE 逐账号回执 / WB 单条回执），页面不判断产品。
+  // 详情单账号刷新凭据：动作 id / 目标解析 / 命令 / 弹层文案全来自接缝（页面不判断产品）。
   const detailCredential = useDetailCredentialRefresh({
     seam: adapter?.detailCredential, readPayload: () => payload, rowId: selectedRowId,
     displayName: detailRow?.displayName ?? "", onRefreshed: refreshLocal,
@@ -146,20 +144,19 @@ export function AccountsPage(props: AccountsPageProps) {
     onSettled: refreshLocal, onClose: () => setSelectedRowId(""), onRelogin: () => login.open(),
     reloginBusy: login.busy,
   });
-  // 行内编辑与开关字段（P4c-6b-2e-2）：备注名 / 手机号 / 自动签到 / 归档；命令同样来自接缝。
-  // G11 查重确认层（P4c-6b-2e-3）：手机号命中重复号时弹层确认，确认后同一命令强行写入。
+  // 行内编辑与开关字段（备注名 / 手机号 / 自动签到 / 归档）：命令来自接缝；手机号命中重复号先弹层确认。
   const fieldEdits = useDetailFieldEdits({ seam, rowId: selectedRowId, readPayload: () => payload, onSettled: refreshLocal,
     confirmDuplicate: (request) => duplicateConfirm.request({ ...request, onSettled: refreshLocal, successCopy: MOBILE_SAVED_COPY }) });
-  // 详情忙碌位：单账号换发 + 五类动作 + 字段保存各自表达，只影响被点的按钮。
-  const detailCredentialId = adapter?.detailCredential?.actionId;
+  const detailCredentialId = adapter?.detailCredential?.actionId; // 详情忙碌位：单账号换发 + 五类动作 + 字段保存各自表达
   const detailBusy = [...(detailCredential.busy && detailCredentialId !== undefined ? [detailCredentialId] : []), ...detailActions.busy, ...fieldEdits.busy];
 
-  // 页头忙碌位与分发（P4c-9b-1 抽出）：四路各自独立表达；本页认领的动作就地执行，其余透出。
+  // 页头忙碌位与分发：四路各自独立表达；本页认领的动作就地执行，其余透出。
   const { busy: headerBusy, handle: handleHeaderAction } = useAccountsHeaderWiring({
     refreshLocalActionId, localRefreshBusy, onRefreshLocal: handleRefreshLocal,
     credentialActionId: credential?.actionId, credentialBusy: credentialConfirmBusy, requestCredential: listCredential.request,
     batch: { handle: batch.handle, busy: batch.busy, actionIds: wiring?.actionIds ?? {} },
-    pool: { handle: pool.handle, busyActionIds: pool.busyActionIds }, // 池级四动作（K-04）
+    pool: { handle: pool.handle, busyActionIds: [...pool.busyActionIds, ...transferRetry.busy] }, // 池级四动作（K-04）+ 过户重试
+    transferRetryHandle: transferRetry.handle, // WB-GAP-1：过户重试入口
     loginHandle: login.handle, onHeaderAction, // 添加账号 → 登录弹层（未登记产品不动）
   });
 
@@ -173,7 +170,7 @@ export function AccountsPage(props: AccountsPageProps) {
 
   // 详情视图：装配成功才渲染（行被删 / 数据面换产品即回列表，不展示陈旧详情）。
   if (detailSnapshot !== null && adapter !== undefined && detailRow !== undefined) {
-    // 弹层槽：凭据刷新确认 + 重置设备确认（删除确认由危险区自持，不叠层）+ G11 补录。
+    // 弹层槽：凭据刷新确认 + 重置设备确认 + G11 补录 + 过户重试确认。
     return (
       <DetailViewSlot
         view={buildDetailView({ productId, row: detailRow, snapshot: detailSnapshot })}
@@ -195,6 +192,7 @@ export function AccountsPage(props: AccountsPageProps) {
                 onConfirm={() => void detailCredential.confirm()} />
             )}
             {detailActions.dialogs}
+            {transferRetry.dialogs}
           </AccountsDialogs>
         )}
       />
@@ -285,6 +283,7 @@ export function AccountsPage(props: AccountsPageProps) {
       <AccountsDialogs login={login} duplicate={duplicateConfirm.dialogs}>
         {rowActions.dialogs}
         {pool.dialogs}
+        {transferRetry.dialogs}
       </AccountsDialogs>
       {/* 批量刷新凭据二次确认：仅入口存在且有目标时挂载（挂载即打开，关闭即卸载）。 */}
       {listCredential.open && credential !== undefined && (

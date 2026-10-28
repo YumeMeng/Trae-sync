@@ -1314,8 +1314,8 @@ mod workbuddy_b5_tests {
             ("wb-uid-2".to_string(), "账号二".to_string()),
         ];
         let balance = Some(traesync_infrastructure::workbuddy_checkin::WorkBuddyResourceBalance {
-            credits_balance: 1600,
-            credits_total: 2300,
+            credits_balance: 1600.0,
+            credits_total: 2300.0,
         });
         let results: std::collections::HashMap<String, Result<WorkBuddyProfileStatusSnapshot, String>> = [
             (
@@ -1346,8 +1346,8 @@ mod workbuddy_b5_tests {
         assert!(first.balance_error.is_none());
         assert_eq!(first.today_checked_in, Some(true));
         assert_eq!(first.total_credits, Some(600), "本期签到累计（活动域）");
-        assert_eq!(first.credits_balance, Some(1600), "余额（资源域）");
-        assert_eq!(first.credits_total, Some(2300));
+        assert_eq!(first.credits_balance, Some(1600.0), "余额（资源域）");
+        assert_eq!(first.credits_total, Some(2300.0));
         assert_eq!(first.checkin_dates, vec!["2026-10-20".to_string()]);
         let second = &overview[1];
         assert_eq!(

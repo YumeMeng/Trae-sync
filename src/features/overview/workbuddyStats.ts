@@ -1,8 +1,11 @@
 import type { OverviewSnapshot } from "../../platform/overview";
+import { workbuddyDisplayName } from "../../utils/accountDisplay";
 import { formatCredits } from "../../utils/format";
 import {
   EMPTY_VIEW,
+  formatLastActive,
   type OverviewAction,
+  type OverviewEvidence,
   type OverviewStat,
   type OverviewStatGroup,
   type OverviewView,
@@ -16,9 +19,43 @@ import {
  * 全部未获取 → 占位 + 刷新入口，部分获取 → 合计 known 账号并注明 N/M
  * （假 0 纪律：读不到就写读不到，禁止静默 0）。
  */
+/** WB 总览载荷（从 OverviewSnapshot 判别支取出的字段集合）。 */
+type WorkBuddyOverviewData = Extract<OverviewSnapshot, { kind: "workbuddy" }>["workbuddy"];
+
+/**
+ * 当前登录账号名（WB-GAP-1）：把会话健康的 uid 翻成用户能读的名字。
+ * 读不到健康 → 「登录状态未知」（不写「未登录」冒充已登出）；uid 为空 → 「未登录」；
+ * 池里没有该 uid（客户端换了号但还没保存）→ 「未保存的账号」。uid 原文一律不上屏。
+ */
+function loginNameOf(data: WorkBuddyOverviewData): string {
+  const { sessionHealth, pool } = data;
+  if (sessionHealth === null) return "登录状态未知";
+  const uid = sessionHealth.uid.trim();
+  if (uid === "") return "未登录";
+  const account = pool?.find((row) => row.account_id === uid);
+  return account === undefined ? "未保存的账号" : workbuddyDisplayName(account);
+}
+
+/**
+ * 证据行（WB-GAP-1）：当前登录 + 库内最近活跃，一行事实。
+ * 最近活跃取对话库统计的 last_active（WB 侧唯一的全库活跃时刻），读不到即 null（不写假时间）。
+ */
+function evidenceOf(data: WorkBuddyOverviewData): OverviewEvidence {
+  const lastActive = data.libraryStats?.last_active_unix_seconds ?? null;
+  return { accountName: loginNameOf(data), lastActive: lastActive === null ? null : formatLastActive(lastActive) };
+}
+
+/** 读不到余额时的刷新入口（TRAE 侧无此入口，WB 独有）。 */
+function refreshOf(rows: readonly { readonly credits_balance: number | null }[], accountCount: number): OverviewView["refresh"] {
+  return balanceStat(rows, accountCount).tone === "warn"
+    ? { label: "点击刷新", testId: "wb-overview-credits-refresh" }
+    : null;
+}
+
 export function workbuddyView(snapshot: OverviewSnapshot): OverviewView {
   if (snapshot.kind !== "workbuddy") return EMPTY_VIEW;
-  const { participation, checkinRows, libraryStats } = snapshot.workbuddy;
+  const data = snapshot.workbuddy;
+  const { participation, checkinRows, libraryStats } = data;
   const accountCount = participation?.length ?? 0;
   const knownRows = checkinRows?.filter((row) => row.error === null) ?? [];
   const checkedCount = knownRows.filter((row) => row.today_checked_in === true).length;
@@ -63,6 +100,7 @@ export function workbuddyView(snapshot: OverviewSnapshot): OverviewView {
 
   return {
     ...EMPTY_VIEW,
+    evidence: evidenceOf(data),
     groups: [checkinGroup, libraryGroup].filter(
       (group): group is OverviewStatGroup => group !== null,
     ),
@@ -73,9 +111,7 @@ export function workbuddyView(snapshot: OverviewSnapshot): OverviewView {
         : null,
     primary: { label: "查看对话库", page: "master-library", testId: "wb-overview-library-cta" },
     secondary: { label: "管理账号", page: "accounts", testId: "wb-overview-accounts-cta" },
-    refresh: balanceStat(knownRows, accountCount).tone === "warn"
-      ? { label: "点击刷新", testId: "wb-overview-credits-refresh" }
-      : null,
+    refresh: refreshOf(knownRows, accountCount),
   };
 }
 

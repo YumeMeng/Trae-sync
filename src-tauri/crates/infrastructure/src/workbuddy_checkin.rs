@@ -324,9 +324,10 @@ pub fn parse_resource_balance(data: &serde_json::Value) -> WorkBuddyResourceBala
             .unwrap_or(0.0)
     };
     let mut balance = WorkBuddyResourceBalance::default();
-    // 官方口径优先：TotalCredits 就是客户端「积分余额」显示的那个数
-    // （2026-10-28 真机：2103.03000072，与 Σ Packages 一致但已是服务端算好的）。
-    balance.credits_balance = positive(data.get("TotalCredits").cloned());
+    // Σ Packages：**一次性**算完再决定是否使用（不可在循环内判断累计值，
+    // 否则第一个包累加后余额变正，后续包会被跳过——2026-10-28 单测抓到的 bug）。
+    let mut package_remain = 0.0f64;
+    let mut package_total = 0.0f64;
     if let Some(packages) = data.get("Packages").and_then(|packages| packages.as_array()) {
         for package in packages {
             let sliced = package.get("CapacityType").and_then(|t| t.as_i64()) == Some(4);
@@ -338,13 +339,16 @@ pub fn parse_resource_balance(data: &serde_json::Value) -> WorkBuddyResourceBala
             } else {
                 ("CycleRemainCapacity", "CycleTotalCapacity")
             };
-            if balance.credits_balance <= 0.0 {
-                balance.credits_balance += positive(package.get(remain_key).cloned());
-            }
-            balance.credits_total += positive(package.get(total_key).cloned());
+            package_remain += positive(package.get(remain_key).cloned());
+            package_total += positive(package.get(total_key).cloned());
         }
     }
-    // 服务端未给 TotalCredits 时回退到 CreditGroups 求和（同口径的第二来源）。
+    balance.credits_total = package_total;
+    // 官方口径优先：TotalCredits 就是客户端「积分余额」显示的那个数
+    // （2026-10-28 真机：2103.03000072，与 Σ Packages 一致但已是服务端算好的）。
+    let official = positive(data.get("TotalCredits").cloned());
+    balance.credits_balance = if official > 0.0 { official } else { package_remain };
+    // 仍为 0 时回退 CreditGroups（同口径的第二来源）。
     if balance.credits_balance <= 0.0 {
         if let Some(groups) = data.get("CreditGroups").and_then(|groups| groups.as_array()) {
             for group in groups {
@@ -355,9 +359,6 @@ pub fn parse_resource_balance(data: &serde_json::Value) -> WorkBuddyResourceBala
     balance
 }
 
-/// 余额响应分类（纯函数，离线单测口径；HTTP 状态与 body 分离传入）。
-/// 401/403 → AuthMismatch；4xx → Rejected；5xx → Unreachable；非 JSON /
-/// 缺 data → ParseFailed；信封 code≠0 → Rejected（api 前缀）。
 fn classify_balance_response(
     http_status: u16,
     body: &str,
@@ -1543,8 +1544,8 @@ mod tests {
         )
         .unwrap();
         let balance = parse_resource_balance(&data);
-        assert_eq!(balance.credits_balance, 1600, "余额 = Σ CycleRemainCapacity");
-        assert_eq!(balance.credits_total, 2300, "总额 = Σ CycleTotalCapacity");
+        assert_eq!(balance.credits_balance, 1600.0, "余额 = Σ CycleRemainCapacity");
+        assert_eq!(balance.credits_total, 2300.0, "总额 = Σ CycleTotalCapacity");
     }
 
     /// CapacityType=4 切片资源：回退 SlicePeriod 精确字段（不走 Cycle*）。
@@ -1559,12 +1560,11 @@ mod tests {
         )
         .unwrap();
         let balance = parse_resource_balance(&data);
-        assert_eq!(balance.credits_balance, 1500 + 120);
-        assert_eq!(balance.credits_total, 2000 + 500);
+        assert_eq!(balance.credits_balance, 1620.0);
+        assert_eq!(balance.credits_total, 2500.0);
     }
 
     /// 空包/缺字段/非正值（sumSummaryCapacity 仅累加有限且 >0 的项）。
-    #[test]
     /// 2026-10-27 真机取证：服务端把容量字段序列化为**字符串**。
     /// 旧实现用 as_f64() 对 Value::String 返回 None → 每份额度算 0 → 界面恒显示
     /// 「余额查询失败」。本用例锁死「字符串与数字两种形态都能解析」。
@@ -1658,8 +1658,8 @@ mod tests {
         )
         .unwrap();
         let balance = parse_resource_balance(&data);
-        assert_eq!(balance.credits_balance, 30, "0/负值不累加");
-        assert_eq!(balance.credits_total, 100);
+        assert_eq!(balance.credits_balance, 30.0, "0/负值不累加");
+        assert_eq!(balance.credits_total, 100.0);
     }
 
     /// 端点断言：资源汇总路径**无 /v2 前缀**（daemon 日志 62 次实测口径），
@@ -1727,7 +1727,7 @@ mod tests {
     fn balance_classify_success_and_error_codes() {
         assert_eq!(
             classify_balance_response(200, BALANCE_OK_BODY).unwrap(),
-            WorkBuddyResourceBalance { credits_balance: 1500, credits_total: 2000 }
+            WorkBuddyResourceBalance { credits_balance: 1500.0, credits_total: 2000.0 }
         );
         assert_eq!(
             WorkBuddyBalanceError::AuthMismatch.code(),

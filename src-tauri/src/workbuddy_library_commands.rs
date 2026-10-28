@@ -28,7 +28,7 @@ use traesync_infrastructure::workbuddy_transfer::{
 };
 use traesync_infrastructure::workbuddy_library::{
     list_sessions, merge_cwd_projects, purge_sessions, read_library_checkup, read_library_stats,
-    read_session_messages, restore_sessions, soft_delete_sessions,
+    read_session_messages_page, restore_sessions, soft_delete_sessions, MAX_MESSAGES_PER_PAGE,
 };
 
 use crate::workbuddy_commands::{ensure_login_real_mode_workbuddy, workbuddy_login_root};
@@ -52,7 +52,7 @@ pub struct WorkBuddySoftDeleteDto {
 }
 
 /// 恢复软删回执（restore_workbuddy_sessions）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct WorkBuddyRestoreDto {
     pub restored_sessions: usize,
     pub skipped_ids: usize,
@@ -122,16 +122,32 @@ pub(crate) fn get_workbuddy_library_history(
 
 /// WB 会话消息正文（索引定位 + jsonl 解析；矩阵 #66）。
 /// user_id=Some 时校验归属（UI 常规路径；None 为工具侧检查路径）。
+///
+/// 分页（WB-GAP-1）：`offset` = 已加载的最近条数（0/缺省 = 最新一页），
+/// `limit` = 本页上限（缺省/0 = MAX_MESSAGES_PER_PAGE）。回执带 `has_more`
+/// 与 `message_offset`，前端向上翻页时把 `message_offset` 原样回传即可。
 #[tauri::command]
 pub(crate) fn get_workbuddy_session_messages(
     session_id: String,
     user_id: Option<String>,
+    offset: Option<u64>,
+    limit: Option<u64>,
     state: State<AppState>,
 ) -> Result<traesync_infrastructure::workbuddy_library::SessionMessages, String> {
     ensure_login_real_mode_workbuddy(&state)?;
     let data_root = default_data_root().ok_or("workbuddy_data_root_unavailable".to_string())?;
-    read_session_messages(&data_root, &session_id, user_id.as_deref())
-        .map_err(|error| error.code().to_string())
+    let page_limit = match limit {
+        Some(value) if value > 0 => (value as usize).min(MAX_MESSAGES_PER_PAGE),
+        _ => MAX_MESSAGES_PER_PAGE,
+    };
+    read_session_messages_page(
+        &data_root,
+        &session_id,
+        user_id.as_deref(),
+        offset.unwrap_or(0) as usize,
+        page_limit,
+    )
+    .map_err(|error| error.code().to_string())
 }
 
 /// WB 库体检（孤儿正文/缺失正文/软删规模/外部目录/归并候选；
@@ -985,4 +1001,3 @@ mod merge_edge_sync_discipline_tests {
         assert_eq!(cwd, "D:/W-v1", "库内 cwd 未被改动");
     }
 }
-

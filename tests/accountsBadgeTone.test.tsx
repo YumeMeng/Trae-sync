@@ -23,7 +23,7 @@ import { buildWorkBuddyAccountsView, type WorkBuddyAccountsSnapshot } from "../s
 
 const NOW = 1_700_000_000; // 判定时刻由快照注入，纯函数不读时钟
 const TRAE_BUSY = { login: false, credits: false, credentialRefresh: false, health: false, localRefresh: false, switching: false, toolSelection: false } as const;
-const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false, credits: false } as const;
+const WB_BUSY = { loading: false, refreshing: false, renewing: false, health: false, capturing: false, switching: false, preview: false, login: false, credits: false, transfer: false } as const;
 
 /** 判定时刻的本地日期串（YYYY-MM-DD），与 StatusBadges 的「今日尝试」口径一致。 */
 function localToday(): string {
