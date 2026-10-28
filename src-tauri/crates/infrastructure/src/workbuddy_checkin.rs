@@ -293,23 +293,27 @@ impl WorkBuddyBalanceError {
 /// 账户资源包余额（Σ 汇总语义，对齐客户端 DesktopAccountRepo.billing →
 /// sumSummaryCapacity：余额 = Σ CycleRemainCapacity、总额 = Σ
 /// CycleTotalCapacity）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WorkBuddyResourceBalance {
     /// 积分余额（随对话消耗减少、随周期/活动包发放增加——会话消耗扣减）。
-    pub credits_balance: u64,
+    ///
+    /// 2026-10-28 真机：服务端容量是**带小数的字符串**（"2103.03000072"），
+    /// 旧实现用 u64 截断成整数，与官方客户端的 TotalCredits 口径不一致。
+    /// 改为 f64 并优先取官方 `TotalCredits`（= 官方 UI 显示值）。
+    pub credits_balance: f64,
     /// 账户资源包总额。
-    pub credits_total: u64,
+    pub credits_total: f64,
 }
 
 /// 资源汇总解析（纯函数，离线单测口径）：`sumSummaryCapacity` 同语义——
 /// 仅累加有限且 >0 的项；`CapacityType=4` 切片资源回退 SlicePeriod 精确
 /// 字段（Remain/Size）而非 Cycle* 常规字段。
 pub fn parse_resource_balance(data: &serde_json::Value) -> WorkBuddyResourceBalance {
-    // 服务端把容量字段序列化为**字符串**（"1400" / "603.03000072"），
-    // 个别版本可能是数字。as_f64() 对 Value::String 返回 None，旧实现因此把
-    // 每份额度都算成 0 → 界面恒显示「余额查询失败」（2026-10-27 真机取证）。
-    // 两种形态都接受：字符串先 parse，数字直接取。
-    let positive = |value: Option<serde_json::Value>| -> u64 {
+    // 服务端把容量字段序列化为**字符串**（"1400" / "2103.03000072"），个别版本
+    // 可能是数字。as_f64() 对 Value::String 返回 None，旧实现因此把每份额度都
+    // 算成 0 → 界面恒显示「余额查询失败」（2026-10-27 真机取证）。
+    // 保留小数（官方 UI 就显示 2103.03），不截断成整数。
+    let positive = |value: Option<serde_json::Value>| -> f64 {
         let number = match value {
             Some(serde_json::Value::Number(number)) => number.as_f64(),
             Some(serde_json::Value::String(text)) => text.trim().parse::<f64>().ok(),
@@ -317,25 +321,36 @@ pub fn parse_resource_balance(data: &serde_json::Value) -> WorkBuddyResourceBala
         };
         number
             .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value as u64)
-            .unwrap_or(0)
+            .unwrap_or(0.0)
     };
     let mut balance = WorkBuddyResourceBalance::default();
-    let Some(packages) = data.get("Packages").and_then(|packages| packages.as_array()) else {
-        return balance;
-    };
-    for package in packages {
-        let sliced = package.get("CapacityType").and_then(|t| t.as_i64()) == Some(4);
-        let (remain_key, total_key) = if sliced {
-            (
-                "SlicePeriodCapacityRemainPrecise",
-                "SlicePeriodCapacitySizePrecise",
-            )
-        } else {
-            ("CycleRemainCapacity", "CycleTotalCapacity")
-        };
-        balance.credits_balance += positive(package.get(remain_key).cloned());
-        balance.credits_total += positive(package.get(total_key).cloned());
+    // 官方口径优先：TotalCredits 就是客户端「积分余额」显示的那个数
+    // （2026-10-28 真机：2103.03000072，与 Σ Packages 一致但已是服务端算好的）。
+    balance.credits_balance = positive(data.get("TotalCredits").cloned());
+    if let Some(packages) = data.get("Packages").and_then(|packages| packages.as_array()) {
+        for package in packages {
+            let sliced = package.get("CapacityType").and_then(|t| t.as_i64()) == Some(4);
+            let (remain_key, total_key) = if sliced {
+                (
+                    "SlicePeriodCapacityRemainPrecise",
+                    "SlicePeriodCapacitySizePrecise",
+                )
+            } else {
+                ("CycleRemainCapacity", "CycleTotalCapacity")
+            };
+            if balance.credits_balance <= 0.0 {
+                balance.credits_balance += positive(package.get(remain_key).cloned());
+            }
+            balance.credits_total += positive(package.get(total_key).cloned());
+        }
+    }
+    // 服务端未给 TotalCredits 时回退到 CreditGroups 求和（同口径的第二来源）。
+    if balance.credits_balance <= 0.0 {
+        if let Some(groups) = data.get("CreditGroups").and_then(|groups| groups.as_array()) {
+            for group in groups {
+                balance.credits_balance += positive(group.get("CycleRemainCapacity").cloned());
+            }
+        }
     }
     balance
 }
@@ -1563,8 +1578,9 @@ mod tests {
             ]
         });
         let balance = parse_resource_balance(&data);
-        assert_eq!(balance.credits_balance, 2003, "字符串容量必须解析：1400 + 0 + 603.03");
-        assert_eq!(balance.credits_total, 3400, "字符串总量必须解析：1400 + 500 + 1500");
+        // TotalCredits 缺失 → 回退 Σ Packages（含小数，不截断）。
+        assert!((balance.credits_balance - 2003.03000072).abs() < 1e-6, "字符串容量必须按小数解析");
+        assert_eq!(balance.credits_total, 3400.0, "字符串总量必须解析：1400 + 500 + 1500");
     }
 
     #[test]
@@ -1573,8 +1589,8 @@ mod tests {
             "Packages": [{"CycleTotalCapacity": 1200, "CycleRemainCapacity": 800}]
         });
         let balance = parse_resource_balance(&data);
-        assert_eq!(balance.credits_balance, 800, "数字形态仍须支持（不同版本可能不同）");
-        assert_eq!(balance.credits_total, 1200);
+        assert_eq!(balance.credits_balance, 800.0, "数字形态仍须支持（不同版本可能不同）");
+        assert_eq!(balance.credits_total, 1200.0);
     }
 
     /// 2026-10-28 真机取证：余额接口对**无 User-Agent** 的请求一律返回
@@ -1591,6 +1607,40 @@ mod tests {
         assert!(ua.contains("Windows"), "UA 必须带平台标识");
         // 构造成功即证明 builder 接受该 UA 头（非法头值会在此处失败）。
         drop(client);
+    }
+
+    /// 2026-10-28 真机：服务端在 data 里直接给 `TotalCredits`
+    /// （"2103.03000072"），那就是官方客户端显示的数。必须优先用它，
+    /// 且保留小数——旧实现按 u64 截断，界面会比客户端少 0.03。
+    #[test]
+    fn resource_balance_prefers_total_credits_and_keeps_decimals() {
+        let data = serde_json::json!({
+            "TotalCredits": "2103.03000072",
+            "Packages": [
+                {"CycleTotalCapacity": "1500", "CycleRemainCapacity": "603.03000072"},
+                {"CycleTotalCapacity": "2000", "CycleRemainCapacity": "1500"}
+            ],
+            "CreditGroups": [
+                {"Kind": "benefit", "CycleTotalCapacity": "3000", "CycleRemainCapacity": "2103.03000072"}
+            ]
+        });
+        let balance = parse_resource_balance(&data);
+        assert!((balance.credits_balance - 2103.03000072).abs() < 1e-6,
+            "必须优先取 TotalCredits 且保留小数，实际 {}", balance.credits_balance);
+        assert_eq!(balance.credits_total, 3500.0);
+    }
+
+    /// TotalCredits 缺失时回退 CreditGroups 求和（第二来源）。
+    #[test]
+    fn resource_balance_falls_back_to_credit_groups() {
+        let data = serde_json::json!({
+            "CreditGroups": [
+                {"Kind": "benefit", "CycleTotalCapacity": "3000", "CycleRemainCapacity": "900.5"},
+                {"Kind": "addon", "CycleTotalCapacity": "100", "CycleRemainCapacity": "50"}
+            ]
+        });
+        let balance = parse_resource_balance(&data);
+        assert!((balance.credits_balance - 950.5).abs() < 1e-6, "回退 CreditGroups 求和");
     }
 
     fn resource_balance_empty_and_non_positive_are_zero() {

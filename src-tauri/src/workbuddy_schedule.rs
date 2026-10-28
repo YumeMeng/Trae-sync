@@ -353,9 +353,9 @@ pub(crate) struct WorkBuddyCheckinAccountStatusDto {
     pub total_credits: Option<u32>,
     /// 积分余额（billing 资源域 Σ CycleRemainCapacity，随对话消耗减少——
     /// 客户端「积分余额」真实口径；查询失败/未采集为 None，fail-soft）。
-    pub credits_balance: Option<u64>,
+    pub credits_balance: Option<f64>,
     /// 账户资源包总额（billing 资源域 Σ CycleTotalCapacity）。
-    pub credits_total: Option<u64>,
+    pub credits_total: Option<f64>,
     /// P19.2⑤ 余额查询失败原因（稳定错误码，含 401 兜底重试后仍失败的
     /// 终态码；None = 余额成功或整行失败〔整行失败看 error〕）。
     /// 前端「--」处展示该原因（title/副文案）。
