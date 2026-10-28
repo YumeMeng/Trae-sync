@@ -95,7 +95,8 @@ function balanceMetric(row: WorkBuddyCheckinAccountStatusDto | null): AccountMet
   if (row === null) return { label: "积分余额", value: "未获取", tone: "neutral" };
   if (row.error) return { label: "积分余额", value: "查询失败", tone: "warn" };
   if (row.credits_balance == null) return { label: "积分余额", value: "余额查询失败", tone: "warn" };
-  // 服务端给带小数的字符串（2103.03000072），官方 UI 显示 2103.03；保留一位小数。
+  // 服务端给带小数的字符串（2103.03000072），官方客户端用 toFixed(2) 显示 2103.03。
+  // 走 formatCreditsPrecise（2 位小数），与官方口径一致；TRAE 侧仍用 1 位的 formatCredits。
   return { label: "积分余额", value: formatCreditsPrecise(row.credits_balance), tone: "neutral" };
 }
 
