@@ -1,4 +1,5 @@
 import { restoreWorkBuddySessions } from "../../platform/library";
+import type { WorkBuddyRestoreDto } from "../../types/workbuddyLibrary";
 import { notify } from "../../platform/notify";
 import { LIBRARY_TEXTS, fillLibraryText } from "./config";
 import { safeUiErrorMessage } from "../../utils/safeUiError";
@@ -20,7 +21,8 @@ export interface RestoreDeps {
   readonly mark: (patch: { restoring: boolean }) => void;
   readonly reload: () => Promise<boolean>;
   readonly reloadCheckup: () => Promise<void>;
-  readonly restartedOf: (tail: { restarted: boolean; post_status: string | null; error: string | null }) => string;
+  /** 写后尾巴 → 「已重启客户端」后缀；直接用后端 DTO 的 tail 类型，避免手写形状漂移。 */
+  readonly restartedOf: (tail: WorkBuddyRestoreDto["tail"]) => string;
 }
 
 /** 执行恢复；返回回执（ok=false 表示未执行或失败，均不谎报成功）。 */

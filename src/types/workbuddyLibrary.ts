@@ -147,9 +147,14 @@ export interface WorkBuddyMergeCwdDto {
 export interface WorkBuddyRestoreDto {
   readonly restored_sessions: number;
   readonly skipped_ids: number;
+  /**
+   * 写后尾巴：**必须与 Rust `WorkBuddyLibraryWriteTail` 逐字段一致**。
+   * 2026-10-28 复核：原声明里的 post_status/error 在后端并不存在，前端读到 undefined；
+   * 已按后端真实形状改正，并由 tests/dtoParity.test.ts 守住不再分叉。
+   */
   readonly tail: {
     readonly restarted: boolean;
-    readonly post_status: string | null;
-    readonly error: string | null;
+    /** 重启后客户端进程数（未重启/探测失败为 null）。 */
+    readonly process_count_after_restart: number | null;
   };
 }
