@@ -10,7 +10,27 @@ import type { BatchProgressEvent, BatchProgressKind } from "../../../types/batch
  */
 
 /** 单链进度：第 completed/N 个账号名（进度文案所需最小状态）。 */
-export interface AccountBatchProgress { readonly completed: number; readonly total: number; readonly name: string }
+export interface AccountBatchProgress {
+  readonly completed: number; readonly total: number; readonly name: string;
+  /**
+   * 落库时刻（Unix 毫秒）。
+   *
+   * 2026-10-29 修复（用户报「健康检测/刷新额度点击后按钮灰掉不再恢复」）：
+   * 进度事件由后端批处理发出，但**若该命令从别的入口触发**（详情页动作、
+   * 自动调度）或后端中途崩溃，本页收不到收尾信号，`progress` 会永久残留
+   * → builder 的 wait 判定恒为真 → 三个按钮全部灰掉。
+   * 加时间戳后由 {@link isStaleProgress} 按 STALE_MS 判定过期，超时即视为无进度。
+   */
+  readonly at: number;
+}
+
+/** 进度超时：超过该时长未再收到事件即视为陈旧（批处理不会静默超过 5 分钟）。 */
+export const STALE_PROGRESS_MS = 5 * 60 * 1000;
+
+/** 单链进度是否已陈旧（陈旧 = 当作无进度，按钮恢复可用）。 */
+export function isStaleProgress(entry: AccountBatchProgress | undefined, now: number): boolean {
+  return entry !== undefined && now - entry.at > STALE_PROGRESS_MS;
+}
 /** 三链进度表：kind 为键，缺键即该链无进度。 */
 export type AccountBatchProgressMap = Partial<Record<BatchProgressKind, AccountBatchProgress>>;
 
@@ -20,7 +40,7 @@ function toProgress(
 ): AccountBatchProgress | null {
   if (payload.product_id !== productId) return null;
   if (payload.kind !== undefined && payload.kind !== expected) return null;
-  return { completed: payload.completed, total: payload.total, name: payload.screen_name };
+  return { completed: payload.completed, total: payload.total, name: payload.screen_name, at: Date.now() };
 }
 
 export interface AccountBatchProgressResult {

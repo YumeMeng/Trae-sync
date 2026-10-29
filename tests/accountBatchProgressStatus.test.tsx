@@ -14,7 +14,7 @@ describe("AccountBatchProgressStatus（批量进度逐账号文案）", () => {
     render(
       <AccountBatchProgressStatus
         busy={{ ...idleBusy, credits: true }}
-        progress={{ credits_refresh: { completed: 1, total: 2, name: "额度账号甲" } }}
+        progress={{ credits_refresh: { completed: 1, total: 2, name: "额度账号甲" , at: Date.now() } }}
       />,
     );
     expect(screen.getByText("正在处理 1/2：额度账号甲")).toBeInTheDocument();
@@ -24,7 +24,7 @@ describe("AccountBatchProgressStatus（批量进度逐账号文案）", () => {
     render(
       <AccountBatchProgressStatus
         busy={{ ...idleBusy, credentials: true }}
-        progress={{ credential_refresh: { completed: 2, total: 3, name: "凭据账号乙" } }}
+        progress={{ credential_refresh: { completed: 2, total: 3, name: "凭据账号乙" , at: Date.now() } }}
       />,
     );
     expect(screen.getByText("正在处理 2/3：凭据账号乙")).toBeInTheDocument();
@@ -34,14 +34,14 @@ describe("AccountBatchProgressStatus（批量进度逐账号文案）", () => {
     const { rerender } = render(
       <AccountBatchProgressStatus
         busy={{ ...idleBusy, health: true }}
-        progress={{ health_check: { completed: 1, total: 2, name: "检测账号甲" } }}
+        progress={{ health_check: { completed: 1, total: 2, name: "检测账号甲" , at: Date.now() } }}
       />,
     );
     expect(screen.getByText("正在处理 1/2：检测账号甲")).toBeInTheDocument();
     rerender(
       <AccountBatchProgressStatus
         busy={{ ...idleBusy, health: true }}
-        progress={{ credits_refresh: { completed: 1, total: 1, name: "网络步骤账号" } }}
+        progress={{ credits_refresh: { completed: 1, total: 1, name: "网络步骤账号" , at: Date.now() } }}
       />,
     );
     expect(screen.getByText("正在处理 1/1：网络步骤账号")).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe("AccountBatchProgressStatus（批量进度逐账号文案）", () => {
     const { container } = render(
       <AccountBatchProgressStatus
         busy={idleBusy}
-        progress={{ credits_refresh: { completed: 1, total: 2, name: "收尾账号" } }}
+        progress={{ credits_refresh: { completed: 1, total: 2, name: "收尾账号" , at: Date.now() } }}
       />,
     );
     expect(container.textContent).toBe("");
