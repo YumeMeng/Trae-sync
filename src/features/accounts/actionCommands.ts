@@ -31,6 +31,16 @@ const idsOf = (rows: readonly { readonly profile_id: string }[]): readonly strin
 
 /** 已确认只能重新登录恢复的凭据错误（旧 L1397-1409 同一词表）。 */
 const RELOGIN_CODES = new Set(["credential_refresh_failed", "binding_mismatch", "auth_mismatch", "credential_missing", "credential_unavailable", "credential_invalid", "manual_recovery_required"]);
+/**
+ * **暂时性探测失败**：服务端限流（429）/ 5xx / 网络抖动 / 协议异常。
+ *
+ * 2026-10-29 用户实测：16 个账号令牌全部有效（真实探针 expired=0、load_failed=0），
+ * 但健康检测每次报「有一个账号有问题」，按钮还灰掉。根因是探测失败被当成
+ * 「账号有问题」——而这类失败**与账号凭据无关**，重试即可恢复。
+ *
+ * 故这些码只降级为「本次未检测到」，不进 issues、不让账号显示异常。
+ */
+const TRANSIENT_PROBE_CODES = new Set(["health_check_failed", "network_error", "probe_failed"]);
 /** 登录槽 → 回执错误码（正常/未登录不算异常）；原因文案统一由 safeUiError 词表给，码不进界面。 */
 const LOGIN_ISSUE_CODE: Record<LoginSlotState, string | null> = { ok: null, signed_out: null, relogin: "credential_invalid", pending: "credential_unavailable", expired: "credential_refresh_failed" };
 
@@ -61,7 +71,10 @@ async function checkTraeHealth(
     const loginState = reloginOnly || expired ? "stale" : stateOf.get(profileId)?.login_state;
     const loginCode = states === null ? null
       : LOGIN_ISSUE_CODE[deriveLoginSlotState({ login_state: loginState, relogin_only: reloginOnly })];
-    const code = loginCode ?? probe?.error_code ?? null;
+    // 2026-10-29：暂时性探测失败（限流/5xx/网络）**不算账号有问题**——
+    // 这类失败与凭据无关，重试即可；报成问题会让用户以为账号坏了。
+    const rawCode = loginCode ?? probe?.error_code ?? null;
+    const code = rawCode !== null && TRANSIENT_PROBE_CODES.has(rawCode) ? null : rawCode;
     return { profile_id: profileId, screen_name: probe?.screen_name ?? entry?.screen_name ?? "", healthy: code === null, error_code: code };
   });
 }

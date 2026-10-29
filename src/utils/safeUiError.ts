@@ -970,6 +970,15 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/workbuddy_probe_join_failed/i, "探针任务异常中止，请刷新重试。"],
   [/workbuddy_probe_unexpected_response/i, "探针返回了预期外的响应（客户端版本可能已变更）：请更新本工具。"],
   [/workbuddy_transfer_join_failed/i, "过户任务异常中止，请重试。"],
+  // ===== 2026-10-29 AUDIT-CMD：凭据容器层故障与"从未登录"分离 =====
+  // 旧实现把容器损坏/DPAPI 不可用/IO 失败一律报 credential_missing，前端提示
+  // "请重新登录"——但容器坏了重新登录也修不好，用户会反复失败却不知原因。
+  [/credential_container_invalid/i, "登录凭据容器已损坏（文件格式不符）：重新登录可重建，若反复失败请检查磁盘。"],
+  [/credential_container_unavailable/i, "本机凭据加密不可用（系统 DPAPI 异常）：请确认系统正常后再试。"],
+  [/credential_io_failed/i, "凭据文件读写失败（磁盘/权限问题）：请检查磁盘空间与权限。"],
+  [/credential_expired/i, "该账号的登录令牌已过期：签到时会自动续期，若续期失败请重新登录。"],
+  [/health_check_failed/i, "健康检测请求被服务端拒绝（限流或服务异常）：稍后重试即可，账号本身没问题。"],
+  [/business_20324/i, "服务端返回业务拒绝（20324）：通常是账号状态异常，请重新登录该账号。"],
 ];
 
 function errorText(error: unknown): string {

@@ -2494,9 +2494,30 @@ fn check_trae_cn_account_health_inner(
             };
             // 登录代次检测：容器读取 → 在线 GetUserInfo（TraeCn 形态）→ 身份匹配。
             // 容器无锁需求：续期由客户端完成，工具对容器只有回存（切号时）写入。
+            // 2026-10-29 审计（AUDIT-CMD 高危 #2）：load 失败一律报 "credential_missing"
+            // 会把**容器损坏 / DPAPI 不可用 / IO 失败**与"从未登录"混为一谈，
+            // 前端统一提示"请重新登录"——而容器损坏时重新登录也修不好。
+            // 改为按错误类型分流（credential_maintenance_error_code 已有稳定映射）。
             let result = fused_store
                 .load(profile_id, &record.account_id)
-                .map_err(|_| "credential_missing".to_string())
+                .map_err(|error| match error {
+                    // 绑定不符 = 记录与期望账号不匹配（真错位）。
+                    traesync_infrastructure::FusedLoginStoreError::BindingMismatch => {
+                        "binding_mismatch".to_string()
+                    }
+                    // 文件损坏 / DPAPI 不可用 / IO = **容器层故障**，不是"从未登录"。
+                    // 2026-10-29 审计（AUDIT-CMD 高危 #2）：旧实现一律报 credential_missing，
+                    // 前端提示"请重新登录"——但容器损坏时重新登录也修不好，会反复失败。
+                    traesync_infrastructure::FusedLoginStoreError::Invalid => {
+                        "credential_container_invalid".to_string()
+                    }
+                    traesync_infrastructure::FusedLoginStoreError::Unavailable => {
+                        "credential_container_unavailable".to_string()
+                    }
+                    traesync_infrastructure::FusedLoginStoreError::Io => {
+                        "credential_io_failed".to_string()
+                    }
+                })
                 .and_then(|fused| {
                     if fused.access_token_expires_at_unix_seconds <= now {
                         return Err("credential_expired".to_string());
