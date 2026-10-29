@@ -80,16 +80,32 @@ fn credential_login_state(
             trae_instance_module::InstanceLoginState::LoggedIn,
             archive_available,
         ),
-        // 身份不一致 = 凭据错位不可信，与实调被拒同判失效。
+        // 身份不一致 = 凭据错位不可信（真失效）。
         Ok(_) => (
             trae_instance_module::InstanceLoginState::Stale,
             archive_available,
         ),
+        // 网络失败 = 无法确认，降级到存档判定（不冤枉账号）。
         Err(CheckinHttpError::Network) => (archive_state, archive_available),
-        Err(_) => (
+        // 2026-10-29 修复（真机取证：16 个账号全部能正常签到，但健康检测
+        // 报"某账号有问题"、按钮灰掉）。根因是旧实现 `Err(_) => Stale` 把
+        // **任何**失败都判成凭据失效——包括 429 限流、5xx 服务端故障等与凭据
+        // 无关的失败。
+        //
+        // 新口径按错误**性质**分三类：
+        // 1. 业务码（Business）= 服务端明确拒绝 → 凭据真失效，判 Stale；
+        // 2. HTTP 401/403 = 明确的认证/风控拒绝 → 判 Stale；
+        // 3. 其余（429 限流 / 5xx 故障 / 400 请求错误）= 服务端暂时不可用，
+        //    无法确认凭据状态 → 降级到存档判定，不冤枉账号。
+        Err(CheckinHttpError::Business(_)) => (
             trae_instance_module::InstanceLoginState::Stale,
             archive_available,
         ),
+        Err(CheckinHttpError::Http(401)) | Err(CheckinHttpError::Http(403)) => (
+            trae_instance_module::InstanceLoginState::Stale,
+            archive_available,
+        ),
+        Err(_) => (archive_state, archive_available),
     }
 }
 
@@ -543,6 +559,80 @@ mod credential_login_state_tests {
             user_id: user_id.to_string(),
             ..Default::default()
         }
+    }
+
+    /// 2026-10-29 真机取证：16 个账号全部能正常签到（credits-cache 的
+    /// refresh_error_code 全 null），但健康检测报"有一个账号有问题"、按钮灰掉。
+    ///
+    /// 根因：旧实现 `Err(_) => Stale` 把**任何**非网络错误都判成凭据失效——
+    /// 包括 429 限流、5xx 服务端故障、400 请求错误等与凭据无关的失败。
+    /// 修复后只有 401/403（明确的认证拒绝）才判 Stale，其余降级到存档判定。
+    #[test]
+    fn http_429_is_not_treated_as_credential_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let (record, store) = fixture(root.path());
+        let (state, _archive) = credential_login_state(
+            &store,
+            &record,
+            trae_instance_module::InstanceLoginState::LoggedIn,
+            &|_| Err(CheckinHttpError::Http(429)),
+        );
+        assert_eq!(
+            state,
+            trae_instance_module::InstanceLoginState::LoggedIn,
+            "429 限流不得判凭据失效（账号实际能签到）"
+        );
+    }
+
+    #[test]
+    fn http_500_is_not_treated_as_credential_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let (record, store) = fixture(root.path());
+        let (state, _) = credential_login_state(
+            &store,
+            &record,
+            trae_instance_module::InstanceLoginState::Stale,
+            &|_| Err(CheckinHttpError::Http(503)),
+        );
+        assert_eq!(
+            state,
+            trae_instance_module::InstanceLoginState::Stale,
+            "5xx 服务端故障降级到存档判定（此处存档为 Stale，故仍是 Stale）"
+        );
+    }
+
+    #[test]
+    fn http_401_does_mean_credential_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let (record, store) = fixture(root.path());
+        let (state, _) = credential_login_state(
+            &store,
+            &record,
+            trae_instance_module::InstanceLoginState::LoggedIn,
+            &|_| Err(CheckinHttpError::Http(401)),
+        );
+        assert_eq!(
+            state,
+            trae_instance_module::InstanceLoginState::Stale,
+            "401 是明确的认证拒绝，必须判失效"
+        );
+    }
+
+    #[test]
+    fn http_403_does_mean_credential_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let (record, store) = fixture(root.path());
+        let (state, _) = credential_login_state(
+            &store,
+            &record,
+            trae_instance_module::InstanceLoginState::LoggedIn,
+            &|_| Err(CheckinHttpError::Http(403)),
+        );
+        assert_eq!(
+            state,
+            trae_instance_module::InstanceLoginState::Stale,
+            "403 风控拒绝按认证失败处理"
+        );
     }
 
     #[test]
