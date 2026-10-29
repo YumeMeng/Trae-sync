@@ -41,8 +41,11 @@ describe("接线守卫（源码级，防止写而不用）", () => {
   });
 
   it("登录收尾必须有前端看门狗（后端 300s 之外再兜一层）", () => {
-    const src = readFileSync("src/features/accounts/components/useAccountLogin.ts", "utf8");
+    // 2026-10-29：看门狗逻辑抽到 accountLoginSettle（hook 回到行数预算），
+    // 断言落在实现文件而非 hook——防止「写而不用」的检查仍然有效。
+    const src = readFileSync("src/features/accounts/accountLoginSettle.ts", "utf8");
     expect(src).toContain("COMPLETE_WATCHDOG_MS");
     expect(src).toContain("login_complete_timeout");
+    expect(src).toContain("withWatchdog");
   });
 });
