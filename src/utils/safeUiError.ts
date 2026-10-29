@@ -979,6 +979,7 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/credential_expired/i, "该账号的登录令牌已过期：签到时会自动续期，若续期失败请重新登录。"],
   [/health_check_failed/i, "健康检测请求被服务端拒绝（限流或服务异常）：稍后重试即可，账号本身没问题。"],
   [/business_20324/i, "服务端返回业务拒绝（20324）：通常是账号状态异常，请重新登录该账号。"],
+  [/login_complete_timeout/i, "登录等待超时（后端长时间无响应）：请关闭弹窗后重新发起登录；若反复超时请重启本工具。"],
 ];
 
 function errorText(error: unknown): string {

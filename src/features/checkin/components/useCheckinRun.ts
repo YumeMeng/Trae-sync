@@ -1,8 +1,46 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { withWatchdog } from "../../../utils/watchdog";
 import { cancelCheckin, runCheckin } from "../../../platform/checkin";
 import { notify } from "../../../platform/notify";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
 import type { CheckinPhasePayload, CheckinProgressPayload } from "./useCheckinLiveEvents";
+
+/** 签到批次看门狗（2026-10-29 AUDIT-STATE）：命令挂起时强制收位，避免整页永久禁用。 */
+const CHECKIN_WATCHDOG_MS = 10 * 60 * 1000;
+
+/**
+ * 取消批次（2026-10-29 抽离）：失败不静默吞（旧实现无 catch，失败后按钮状态不明）。
+ */
+async function cancelBatch(productId: string, failureText: string): Promise<void> {
+  try {
+    await cancelCheckin(productId);
+  } catch (reason: unknown) {
+    notify.error(safeUiErrorMessage(reason, failureText));
+  }
+}
+
+/**
+ * 批次执行体（2026-10-29 抽离）：从 useCheckinRun 拆出，让 hook 回到行数预算。
+ * 纪律逐字保留：先清上一批状态 → 看门狗包住命令 → 成功/部分成功通知 → 重读快照。
+ */
+async function executeBatch(
+  productId: string,
+  ids: readonly string[],
+  texts: { readonly notificationPrefix: string; readonly runSuccess: string;
+    readonly runPartial: string; readonly runFailure: string },
+  reload: () => Promise<void>,
+): Promise<Record<string, RowResult>> {
+  const outcome = await withWatchdog(
+    runCheckin(productId, ids), CHECKIN_WATCHDOG_MS, "checkin_run_timeout",
+  );
+  const prefix = texts.notificationPrefix;
+  if (outcome.failed === 0) notify.success(`${prefix}：${texts.runSuccess}`);
+  else notify.warning(`${prefix}：${texts.runPartial}`);
+  await reload();
+  return Object.fromEntries(
+    outcome.results.map((item) => [item.profile_id, { outcome: item.outcome, detail_code: item.detail_code }]),
+  );
+}
 
 /**
  * 签到批次执行状态（P4b-3）：勾选/执行/进度游标/错峰倒计时集中在这里，
@@ -47,45 +85,35 @@ export interface CheckinRun {
 export function useCheckinRun({ productId, texts, reload }: CheckinRunOptions): CheckinRun {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Record<string, RowResult>>({});
-  // 本批次执行顺序（进度游标依据）与实时完成数。
-  const [runIds, setRunIds] = useState<readonly string[]>([]);
+  const [runIds, setRunIds] = useState<readonly string[]>([]); // 本批次顺序（进度游标依据）
+  const busyRef = useRef(false); // 防重入唯一真源（state 异步，同 tick 双击拦不住）
   const [liveCompleted, setLiveCompleted] = useState(0);
   const [waits, setWaits] = useState<Record<string, number>>({});
 
-  // 通用执行入口：全签 / 补签 / 所选 / 行内单签共用同一批次通道。
-  // ids 顺序即执行顺序（后端串行），同时作为进度游标的依据。
-  const run = useCallback(async (ids: readonly string[]) => {
-    if (busy || ids.length === 0) return;
-    setBusy(true);
-    setResults({});
-    setLiveCompleted(0);
+  // 通用执行入口（全签/补签/所选/行内单签共用）。2026-10-29 AUDIT-STATE：
+  // 防重入改用 busyRef（state 异步，同 tick 双击拦不住）；执行体带看门狗。
+  const settle = useCallback(() => { // 收位（执行/取消共用）
+    busyRef.current = false;
+    setBusy(false);
+    setRunIds([]);
     setWaits({});
-    setRunIds(ids);
+  }, []);
+
+  const run = useCallback(async (ids: readonly string[]) => {
+    if (busyRef.current || ids.length === 0) return;
+    busyRef.current = true;
+    setBusy(true); setResults({}); setLiveCompleted(0); setWaits({}); setRunIds(ids);
     try {
-      const outcome = await runCheckin(productId, ids);
-      setResults(Object.fromEntries(
-        outcome.results.map((item) => [
-          item.profile_id,
-          { outcome: item.outcome, detail_code: item.detail_code },
-        ]),
-      ));
-      const prefix = texts.notificationPrefix;
-      if (outcome.failed === 0) notify.success(`${prefix}：${texts.runSuccess}`);
-      else notify.warning(`${prefix}：${texts.runPartial}`);
-      // 签到会写回今日状态与积分缓存：重读快照让行内状态同步。
-      await reload();
+      setResults(await executeBatch(productId, ids, texts, reload));
     } catch (reason: unknown) {
       notify.error(`${texts.notificationPrefix}：${safeUiErrorMessage(reason, texts.runFailure)}`);
-    } finally {
-      setBusy(false);
-      setRunIds([]);
-      setWaits({});
-    }
-  }, [busy, productId, reload, texts]);
+    } finally { settle(); }
+  }, [productId, reload, settle, texts]);
 
   const cancel = useCallback(async () => {
-    await cancelCheckin(productId);
-  }, [productId]);
+    await cancelBatch(productId, texts.runFailure);
+    settle();
+  }, [productId, settle, texts]);
 
   // 逐账号进度：结果落行 + 权威游标推进。
   const onProgress = useCallback((payload: CheckinProgressPayload) => {

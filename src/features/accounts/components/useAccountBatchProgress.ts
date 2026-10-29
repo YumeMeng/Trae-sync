@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTauriEvents } from "../../../hooks/useTauriEvents";
 import type { BatchProgressEvent, BatchProgressKind } from "../../../types/batchProgress";
 
@@ -31,6 +31,20 @@ export const STALE_PROGRESS_MS = 5 * 60 * 1000;
 export function isStaleProgress(entry: AccountBatchProgress | undefined, now: number): boolean {
   return entry !== undefined && now - entry.at > STALE_PROGRESS_MS;
 }
+
+/** 剔除陈旧条目的进度表（纯函数；hook 与测试共用同一判定）。 */
+export function dropStaleProgress(
+  progress: AccountBatchProgressMap,
+  now: number,
+): AccountBatchProgressMap {
+  const kept: AccountBatchProgressMap = {};
+  for (const [kind, entry] of Object.entries(progress)) {
+    if (entry !== undefined && !isStaleProgress(entry, now)) {
+      kept[kind as BatchProgressKind] = entry;
+    }
+  }
+  return kept;
+}
 /** 三链进度表：kind 为键，缺键即该链无进度。 */
 export type AccountBatchProgressMap = Partial<Record<BatchProgressKind, AccountBatchProgress>>;
 
@@ -44,7 +58,14 @@ function toProgress(
 }
 
 export interface AccountBatchProgressResult {
-  /** 三链进度（按 kind 判别）；空对象 = 无进行中批次。 */
+  /**
+   * 三链进度（按 kind 判别）；空对象 = 无进行中批次。
+   *
+   * **已剔除陈旧条目**：超过 {@link STALE_PROGRESS_MS} 未更新的进度不会出现在这里
+   * （2026-10-29 AUDIT-STATE：旧实现直接暴露原始 map，且 isStaleProgress 零调用点，
+   * 陈旧进度让 builder 的 wait 判定恒为真 → 四个页头按钮自锁，唯一能清残留的
+   * 「刷新额度」自身也被禁，形成死锁）。
+   */
   readonly progress: AccountBatchProgressMap;
   /** 清进度：不传 kind 清全部（产品切换 / 批次结束），传 kind 只清该链。 */
   readonly reset: (kind?: BatchProgressKind) => void;
@@ -94,5 +115,20 @@ export function useAccountBatchProgress(productId: string): AccountBatchProgress
       return copy;
     });
   }, []);
-  return { progress, reset };
+  // ===== 2026-10-29 AUDIT-STATE 修复：陈旧进度自动失效 =====
+  // 旧实现把原始 map 直接暴露，且 isStaleProgress 零调用点 → 陈旧进度永久残留，
+  // 页头四个按钮自锁（唯一能清残留的「刷新额度」自身也被禁 = 死锁）。
+  // 两件事一起做：① 暴露前过滤陈旧条目；② 有进度时挂到期定时器触发重渲染，
+  // 否则「过滤」只在下次渲染时生效，页面静止不动就永远不重算。
+  const [tick, setTick] = useState(0);
+  const hasAny = Object.keys(progress).length > 0;
+  useEffect(() => {
+    if (!hasAny) return;
+    // 每 30 秒重算一次：最长 5 分钟 + 30 秒内必然把陈旧条目剔除。
+    const timer = window.setInterval(() => setTick((value) => value + 1), 30 * 1000);
+    return () => window.clearInterval(timer);
+  }, [hasAny]);
+  // tick 参与依赖：到期定时器触发时重算（否则过滤结果不会更新）。
+  const effective = useMemo(() => dropStaleProgress(progress, Date.now()), [progress, tick]);
+  return { progress: effective, reset };
 }

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { settleLogin } from "../accountLoginSettle";
 import { notify } from "../../../platform/notify";
 import { safeUiErrorMessage } from "../../../utils/safeUiError";
 
@@ -80,36 +81,19 @@ export function useAccountLogin(commands: AccountLoginCommands): AccountLoginRes
   }, [setSlot]);
 
   // complete + 三类收尾（旧 L467-494）：成功提示、acceptance=failed 只警告、取消走中性提示。
-  const settle = useCallback(async (attemptId: number): Promise<AccountLoginReceipt | null> => {
-    completingRef.current = true;
-    // 已进入等待真实结果（自动收尾）= 弹层置收尾态（旧实现同一条阻塞链），
-    // 期间取消仍可发（取消太晚的 settling 与这里同形，不改命令语义）。
-    setPhase("settling");
-    try {
-      const receipt = await commandsRef.current.complete(attemptId);
-      notify.success(`账号“${receipt.screen_name}”登录成功。`);
-      // 首登验收 failed = 账号已保存但同设备换发未通过：如实警告，不自动重试、
-      // 不发起第二次授权（旧 L455-462 / L470-477）。
-      if (receipt.acceptance === "failed") {
-        const why = acceptanceReasonText(receipt.acceptance_error_code);
-        notify.warning(`账号“${receipt.screen_name}”已保存，但可持续性验收未通过（${why}）。`,
-          "可稍后在账号详情手动刷新凭据或重新登录。");
-      }
-      if (!receipt.mobile_full) commandsRef.current.onMobileBackfill?.(receipt.profile_id);
-      return receipt;
-    } catch (reason: unknown) {
-      // 取消不是错误：中性提示收尾（浏览器被关闭同样走此路径，旧 L489-491）。
-      if (typeof reason === "string" && reason === "login_cancelled") {
-        notify.info("登录已取消；若浏览器已关闭或未完成授权，可重新发起登录。");
-        return null;
-      }
-      const text = safeUiErrorMessage(reason, "登录未完成，请重新发起登录。");
-      setError(text); notify.error(text);
-      return null;
-    } finally {
-      completingRef.current = false; clearSlot(); // 单槽随本次登录收尾清空
-    }
-  }, [clearSlot]);
+    const settle = useCallback(
+    (attemptId: number): Promise<AccountLoginReceipt | null> =>
+      settleLogin(attemptId, {
+        complete: (id) => commandsRef.current.complete(id),
+        onMobileBackfill: (profileId) => commandsRef.current.onMobileBackfill?.(profileId),
+        onPhase: setPhase,
+        onError: setError,
+        acceptanceReasonText: (code) => acceptanceReasonText(code ?? undefined),
+        beginCompleting: () => { completingRef.current = true; },
+        endCompleting: () => { completingRef.current = false; clearSlot(); },
+      }),
+    [clearSlot, setError, setPhase],
+  );
 
   // 只发起（旧 L444-467 前半）：begin 失败无副作用，如实报错并清槽；成功后保持忙碌位
   // 直到 complete 收尾，故「登录中重复发起」仍直接忽略（旧 L447）。

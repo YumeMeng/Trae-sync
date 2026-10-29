@@ -23,8 +23,13 @@ export interface HeaderBatchActionsInput {
   readonly targets: () => readonly string[];
   /** 动作真正执行后重读本机缓存（旧实现每个动作后 refreshOverview 同法）。 */
   readonly onSettled: () => Promise<void>;
-  /** 清某条进度链（旧实现批次前后各清一次）。 */
-  readonly resetProgress: (kind: BatchProgressKind) => void;
+  /**
+   * 清进度链：传 kind 只清该链；**不传清全部**。
+   *
+   * 收尾必须用「清全部」——健康检测内部会触发 credits 链事件，只清本条链会留下
+   * 跨链残留并导致四个页头按钮自锁（2026-10-29 AUDIT-STATE）。
+   */
+  readonly resetProgress: (kind?: BatchProgressKind) => void;
 }
 
 export interface HeaderBatchActions {
@@ -48,7 +53,15 @@ export function useHeaderBatchActions(input: HeaderBatchActionsInput): HeaderBat
     const ids = targets();
     resetProgress(PROGRESS_KIND[kind]); // 清上批残留：新批次的进度由事件重新落库
     const result = kind === "credits" ? await runRefreshCredits(ids) : await runHealthCheck(ids);
-    resetProgress(PROGRESS_KIND[kind]); // 收尾同样清：末条事件可能因失败/空目标而缺席
+    // 2026-10-29 AUDIT-STATE 修复（用户实测的直接成因）：**收尾必须清全部链**。
+    //
+    // 旧实现只清本条链（resetProgress(PROGRESS_KIND[kind])），但**健康检测内部会调
+    // refreshCheckinCredits（actionCommands.ts 的 checkTraeHealth），后端随之发出
+    // credits-refresh-progress 事件落进 credits_refresh 链**——收尾只清 health_check，
+    // credits 链永久残留 → builder 的 wait 判定恒真 → 刷新额度/健康/凭据/添加账号
+    // 四个按钮全部禁用，而唯一能清残留的「刷新额度」自身也被禁 = 自锁。
+    // 因此这里不传 kind：清全部（这些链本就互斥，一批结束不会留下另一批的在跑状态）。
+    resetProgress();
     // 只有真正执行过才重读：忙碌/空目标/失败都已各自通知，不额外空跑一次读取。
     if (result !== null) await onSettled();
   }, [runRefreshCredits, runHealthCheck]);
