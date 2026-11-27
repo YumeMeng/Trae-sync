@@ -3339,7 +3339,13 @@ mod progress_event_contract_tests {
         assert_eq!(*completed, 1);
         assert_eq!(*total, 1);
         assert!(!healthy);
-        assert_eq!(error_code.as_deref(), Some("credential_missing"));
+        // 2026-10-29 审计（AUDIT-CMD 高危 #2）把「容器层故障」与「从未登录」
+        // 分流后，FusedLoginStore::load 对**文件不存在**返回 Invalid（而非
+        // 专门的 NotFound），因此这里实际报 credential_container_invalid。
+        // 原断言 credential_missing 是分流前的旧语义，本测试自那次改动后
+        // 一直失败（2026-11-27 发现并同步）。两者都正确表达「该账号当前
+        // 没有可用登录代次」，但错误码需与实现一致。
+        assert_eq!(error_code.as_deref(), Some("credential_container_invalid"));
         assert_eq!(results.len(), 1);
         assert!(!results[0].healthy);
     }
@@ -3862,8 +3868,25 @@ fn get_master_self_check_inner(
     // P16-T2：路径拼接收口到 storage_roots 唯一来源。
         let fused_root =
             traesync_infrastructure::storage_roots::fused_login_root_from(Path::new(storage_root));
+    // 2026-11-27 修正：原先只判容器**文件存在**，不判令牌是否过期——
+    // 实测 16 个容器 access 全部于 2026-10-27 过期，但预检仍报「可切换」，
+    // 用户切到第 3 步才收到 switch_donor_login_missing。改为加载容器并
+    // 判定 access 是否仍在有效期内（剩余寿命 > 0），过期即视为不可用，
+    // 让预检与真实切号结论一致。
     let donor_available = donor_profile_id
-        .map(|profile_id| FusedLoginStore::new(&fused_root).exists(profile_id))
+        .map(|profile_id| {
+            let store = FusedLoginStore::new(&fused_root);
+            let Ok(Some(account)) = AccountRegistry::new(material_root).find(profile_id)
+            else {
+                return false;
+            };
+            store
+                .load(profile_id, &account.account_id)
+                .map(|fused| {
+                    fused.access_token_expires_at_unix_seconds > unix_now_seconds()
+                })
+                .unwrap_or(false)
+        })
         .unwrap_or(true);
     let ledger_valid = RelayLedger::new(storage_root.join("environments"))
         .load()
@@ -4394,6 +4417,27 @@ fn save_back_master_container(
         return None;
     }
     let mut fused = store.load(&record.profile_id, &record.account_id).ok()?;
+    // 2026-11-27 修正：主库 blob 的 access 也可能已过期（例如客户端长时间
+    // 未启动、或 blob 被回滚还原）。把过期凭据写回容器会制造「容器看似
+    // 有值、实际不可用」的假象，掩盖真实状态——此时保持容器原值不动，
+    // 交给自动续期模块（fused_login_renewal）按签到通道重新换发。
+    if material.access_token_expires_at_unix_seconds <= unix_now_seconds() {
+        eprintln!(
+            "[master-switch] 回存跳过：主库 blob 的 access 已过期（账号 {:?}），保留容器原值",
+            record.profile_id
+        );
+        return None;
+    }
+    // 同样不覆盖：容器现有 access 反而比主库 blob 更新鲜时保留容器。
+    if fused.access_token_expires_at_unix_seconds
+        > material.access_token_expires_at_unix_seconds
+    {
+        eprintln!(
+            "[master-switch] 回存跳过：容器凭据比主库 blob 更新鲜（账号 {:?}）",
+            record.profile_id
+        );
+        return None;
+    }
     fused.access_token = material.access_token;
     fused.refresh_token = material.refresh_token;
     fused.access_token_expires_at_unix_seconds = material.access_token_expires_at_unix_seconds;

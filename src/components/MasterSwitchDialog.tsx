@@ -88,7 +88,11 @@ const ERROR_COPY: Record<MasterSwitchErrorCode, string> = {
   master_switch_busy: "主库正在生成回复，暂不能切换。",
   master_switch_db_missing: "主库尚未启动登录过：请先在本页启动主库并在 TRAE 内登录一次。",
   master_login_missing: "主库内没有登录凭据：请先启动主库并登录一次。",
-  switch_donor_login_missing: "目标账号的登录凭据不可用（在线验证与本地存档均未通过）：请在账号页重新登录该账号后再切换。",
+  // 2026-11-27 文案修正：融合版切号已无 E1 存档移植路径（switch_login_identity_fused
+  // 不消费 donor_dir），"本地存档均未通过"是 Work 时代遗留表述，已删除。
+  // 真实原因通常是登录代次（.fused 容器）的 access token 过期——工具会每
+  // 6 小时自动续期；仍失败说明签到通道凭据也失效，需重新登录。
+  switch_donor_login_missing: "目标账号的登录凭据已过期，暂时无法切换。工具会自动续期（每 6 小时一次），请稍后重试；若持续失败，请在账号页重新登录该账号。",
   switch_same_account: "目标账号已是主库当前登录账号，无需切换。",
   master_switch_conflict: "目标账号名下存在同名项目的非空记录，需要人工决策：请先在 TRAE 中核对该项目后再试。",
   master_switch_close_failed: "关闭主库实例失败，请稍后重试。",

@@ -128,6 +128,9 @@ mod workbuddy_schedule;
 mod workbuddy_growth_commands;
 // P16-T4：新账号「从客户端捕获」入池编排（spec docs/specs/p16-account-capture.md）。
 mod account_capture;
+// 2026-11-27：融合版登录代次容器（.fused）自动续期。补齐 ADR-0035 决策 7
+// 的缺口——客户端只续期当前登录账号，其余容器会冻结过期导致切号失败。
+mod fused_login_renewal;
 // P12-R3：插件域（P5-8b 插件 tab：ADR-0023 环境插件清单 + ADR-0026 实时同步）
 // 自 lib.rs 纯移动；命令注册改路径形式。
 mod plugins;
@@ -1282,6 +1285,16 @@ pub fn run() {
                         app.handle().clone(),
                         scheduler_root.clone(),
                     );
+                    // 2026-11-27：融合版登录代次容器自动续期。与签到通道
+                    // 同节奏（6 小时一轮）；只写 .fused、只读 .checkin，
+                    // 复用容器自带 device_id，不新建任何服务端设备。
+                    let storage_root_for_fused =
+                        app.state::<AppState>().storage_root.clone();
+                    if !storage_root_for_fused.is_empty() {
+                        fused_login_renewal::spawn_fused_login_renewal_scheduler(
+                            std::path::PathBuf::from(storage_root_for_fused),
+                        );
+                    }
                 }
                 // P6-3：OAuth 临时档案周期清理——与运行模式无关，只按
                 // 目录年龄回收，超龄目录不可能是进行中的登录。

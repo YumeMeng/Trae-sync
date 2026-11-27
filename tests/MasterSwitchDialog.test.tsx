@@ -225,7 +225,9 @@ describe("MasterSwitchDialog（P5-2 切号弹层 + ADR-0026 插件静默同步�
       throw "switch_donor_login_missing";
     });
     renderDialog();
-    expect(await screen.findByText(/目标账号的登录凭据不可用/)).toBeInTheDocument();
+    // 2026-11-27 文案同步：原「登录凭据不可用（在线验证与本地存档均未通过）」
+    // 含已退役的 E1 存档表述，改为「已过期 + 自动续期」语义。
+    expect(await screen.findByText(/目标账号的登录凭据已过期/)).toBeInTheDocument();
   });
 
   it("G18：主库登录数据异常时提供单次确认的强制重置通道", async () => {

@@ -601,8 +601,11 @@ const KNOWN_ERROR_MESSAGES: ReadonlyArray<readonly [RegExp, string]> = [
     "该账号还没有可用的登录存档，请先在账号页完成一次登录。",
   ],
   [
+    // 2026-11-27 文案修正：融合版切号无 E1 存档移植路径，"本地存档"表述
+    // 已失效。真实原因通常是 .fused 容器 access token 过期，工具会自动
+    // 续期；持续失败才需要重新登录。
     /switch_donor_login_missing/i,
-    "目标账号的登录凭据不可用（在线验证与本地存档均未通过）：请在账号页重新登录该账号后再试。",
+    "目标账号的登录凭据已过期，暂时无法切换。工具会自动续期（每 6 小时一次），请稍后重试；若持续失败，请在账号页重新登录该账号。",
   ],
   [
     /environment_login_failed/i,
